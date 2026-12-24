@@ -579,7 +579,13 @@ class SessionBrain(Brain):
                 self._recoveries += 1
                 self.feedback.append(f"{cmd.raw} did not run ({error.split(':')[0]}): {hint}")
             else:
-                self.killswitch.trigger(timing.extra.get("stop_reason") or "command failed or denied")
+                # Keep the failure category without recording typed content.
+                reason = "command denied" if timing.extra.get("verdict") == "deny" else "command failed"
+                if cmd.verb == "press":
+                    keys = cmd.args.get("keys", [])
+                    if len(keys) == 1 and next(iter(keys)) in ("return", "="):
+                        reason += f" ({next(iter(keys))})"
+                self.killswitch.trigger(timing.extra.get("stop_reason") or reason)
         elif cmd.verb == "note":
             await s.publish_tasks()
         elif cmd.verb in MUTATING:

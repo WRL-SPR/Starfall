@@ -283,6 +283,13 @@ def system_prompt(
     platform = resolve_platform(platform)
     prompt = _guide_prompt(platform, draw) if guide else _platform_prompt(platform)
     if app_client and not guide and platform == "macos":
+        prompt += (
+            "\n- For a requested action, verify the requested final state on a fresh screen before reporting success. "
+            "If blocked, explain the last verified step and what remains. Never retry a denied action."
+            "\n- In Apple Calculator, when asked to calculate, entering the expression alone is incomplete. "
+            "Use the visible equals (=) button once instead of Return, then read the result on the next frame. "
+            "Do not repeat equals if already evaluated.\n"
+        )
         prompt = prompt.replace(_MAC_SPOTLIGHT_LINE, _MAC_OPEN_LINES).replace(
             "wait MS ", OPEN_COMMAND_LINE + "wait MS ", 1
         )
