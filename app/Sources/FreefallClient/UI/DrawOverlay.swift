@@ -245,6 +245,7 @@ final class FirstClickHostingView<V: View>: NSHostingView<V> {
 public final class DrawOverlayController {
     public let store: DrawingStore
     var panels: [DrawPanel] = []
+    private var showingDrawings = false
     var displays: [DisplayGeometry] = []
     var lastTrack: Double = 0
     var windowOrigins: [UInt32: CGPoint] = [:]
@@ -283,6 +284,7 @@ public final class DrawOverlayController {
             p.orderOut(nil)
             OwnWindows.set(p.windowNumber, ignoresMouseEvents: false)
         }
+        showingDrawings = !store.items.isEmpty
         displays = Displays.all()
         let mainH = CGDisplayBounds(CGMainDisplayID()).height
         panels = displays.map { d in
@@ -291,7 +293,7 @@ public final class DrawOverlayController {
             p.sharingType = visibleToModel ? .readOnly : .none
             p.contentView = FirstClickHostingView(rootView: DrawLayerView(store: store, bounds: OverlayGeometry.frame(of: d),
                                                                           controller: self))
-            p.orderFrontRegardless()
+            if showingDrawings { p.orderFrontRegardless() }
             OwnWindows.set(p.windowNumber, ignoresMouseEvents: true)
             return p
         }
@@ -306,6 +308,13 @@ public final class DrawOverlayController {
     func step(pointer: CGPoint, now t: Double) {
         store.tick(t)
         let items = store.items
+        if items.isEmpty && !showingDrawings { return }
+        if showingDrawings != !items.isEmpty {
+            showingDrawings = !items.isEmpty
+            for panel in panels {
+                if showingDrawings { panel.orderFrontRegardless() } else { panel.orderOut(nil) }
+            }
+        }
         let hit = items.isEmpty ? nil : DrawHitTest.hit(pointer, items: items, cards: store.cardFrames, hover: store.hover,
                                                         time: t, bounds: bounds(for:))
         let hover: String? = { if case .shape(let i)? = hit { return i }; if case .close(let i)? = hit { return i }; return nil }()

@@ -8,6 +8,7 @@ import SwiftUI
 /// user lets the model see Freefall.
 final class OverlayPanel: NSPanel {
     let displayID: CGDirectDisplayID
+    private let displayFrame: CGRect
     private var sprite: CALayer?
     private var usingSprite = false
 
@@ -18,13 +19,16 @@ final class OverlayPanel: NSPanel {
         if !idle {
             if usingSprite {
                 sprite = nil
+                setFrame(displayFrame, display: false)
                 contentView = NSHostingView(rootView: OverlayRootView(model: model, origin: origin, size: size))
                 usingSprite = false
             }
             return
         }
         if !usingSprite {
-            let surface = NSView(frame: CGRect(origin: .zero, size: size))
+            let tile = CGSize(width: min(384, size.width), height: min(384, size.height))
+            setFrame(CGRect(origin: displayFrame.origin, size: tile), display: false)
+            let surface = NSView(frame: CGRect(origin: .zero, size: tile))
             surface.wantsLayer = true
             let icon = NSHostingView(rootView: BuddyView(state: .idle).frame(width: 56, height: 56))
             icon.frame = CGRect(x: 0, y: 0, width: 56, height: 56)
@@ -32,6 +36,7 @@ final class OverlayPanel: NSPanel {
             surface.addSubview(icon)
             contentView = surface
             guard let layer = icon.layer else {
+                setFrame(displayFrame, display: false)
                 contentView = NSHostingView(rootView: OverlayRootView(model: model, origin: origin, size: size))
                 return
             }
@@ -48,8 +53,16 @@ final class OverlayPanel: NSPanel {
         CATransaction.setDisableActions(true)
         if layer.isHidden != hidden { layer.isHidden = hidden }
         if !hidden {
+            // Reposition the small backing surface only when the sprite approaches its edge.
+            let point = CGPoint(x: displayFrame.minX + center.x, y: displayFrame.minY + center.y)
+            if !frame.insetBy(dx: 30, dy: 30).contains(point) {
+                let x = min(max(displayFrame.minX, point.x - frame.width / 2), displayFrame.maxX - frame.width)
+                let y = min(max(displayFrame.minY, point.y - frame.height / 2), displayFrame.maxY - frame.height)
+                let next = CGPoint(x: x.rounded(), y: y.rounded())
+                if frame.origin != next { setFrameOrigin(next) }
+            }
             let scale = 1 + 0.035 * model.pose.breath
-            layer.setAffineTransform(CGAffineTransform(translationX: center.x - 28, y: center.y - 28)
+            layer.setAffineTransform(CGAffineTransform(translationX: point.x - frame.minX - 28, y: point.y - frame.minY - 28)
                 .scaledBy(x: scale, y: scale))
         }
         CATransaction.commit()
@@ -57,6 +70,7 @@ final class OverlayPanel: NSPanel {
 
     init(screen: NSScreen, displayID: CGDirectDisplayID) {
         self.displayID = displayID
+        displayFrame = screen.frame
         super.init(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         level = .screenSaver
         isOpaque = false
