@@ -357,13 +357,10 @@ public final class BuddyModel: ObservableObject {
                 if flightRipples { clickRipple(at: f.end) }
             }
         } else if followPointer && state != .working && state != .waiting && !(holdUntil.map { t < $0 } ?? false) {
-            // Critically-damped-ish spring toward pointer + rest offset.
-            let target = CGPoint(x: pointer.x + Theme.Buddy.restOffset.width, y: pointer.y + Theme.Buddy.restOffset.height)
-            let k = 120.0, damp = 2 * sqrt(k) * 0.72
-            let ax = k * (target.x - p.tip.x) - damp * velocity.x
-            let ay = k * (target.y - p.tip.y) - damp * velocity.y
-            velocity = CGPoint(x: velocity.x + ax * dt, y: velocity.y + ay * dt)
-            p.tip = CGPoint(x: p.tip.x + velocity.x * dt, y: p.tip.y + velocity.y * dt)
+            // Track the current pointer without lag, keeping the cursor itself unobstructed.
+            p.tip = CGPoint(x: pointer.x + Theme.Buddy.restOffset.width,
+                            y: pointer.y + Theme.Buddy.restOffset.height)
+            velocity = .zero
             p.trail = []
         }
         // landing callbacks
@@ -391,7 +388,13 @@ public final class BuddyModel: ObservableObject {
         if let h = holdUntil, t >= h { holdUntil = nil; velocity = .zero }
         if let r = ripple, t - r.time > 0.6 { ripple = nil }
         if let b = burstStart, t - b > 0.7 { burstStart = nil }
-        pose = p
+        if state == .idle && flight == nil && tracePath == nil && bubble == nil &&
+            confirm == nil && ink.isEmpty && ripple == nil && burstStart == nil {
+            // Only the idle breathing effect needs a clock when stationary.
+            if p.tip == pose.tip && t - pose.time < 1.0 / 30 { return }
+            if !visible { p.time = pose.time }
+        }
+        if p != pose { pose = p }
     }
 }
 

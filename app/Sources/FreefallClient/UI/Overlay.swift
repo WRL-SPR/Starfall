@@ -217,13 +217,13 @@ struct PillContent: View {
     }
 }
 
-/// Owns the overlay windows and steps the model at 60 Hz.
+/// Owns the overlay windows and steps the model on display refresh.
 public final class OverlayController {
     public let model: BuddyModel
     /// The drawing layer: shapes, ink and the answer card (DrawOverlay.swift).
     public let drawing = DrawOverlayController()
     var panels: [OverlayPanel] = []
-    var timer: Timer?
+    var timer: CADisplayLink?
     var observer: NSObjectProtocol?
 
     public init(model: BuddyModel = BuddyModel()) {
@@ -234,8 +234,9 @@ public final class OverlayController {
         drawing.show()
         rebuild()
         timer?.invalidate()
-        let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.step() }
-        RunLoop.main.add(t, forMode: .common)
+        guard let screen = NSScreen.main else { return }
+        let t = screen.displayLink(target: self, selector: #selector(refreshFrame(_:)))
+        t.add(to: .main, forMode: .common)
         timer = t
         if observer == nil {
             observer = NotificationCenter.default.addObserver(
@@ -284,6 +285,8 @@ public final class OverlayController {
             return p
         }
     }
+
+    @objc private func refreshFrame(_ link: CADisplayLink) { step() }
 
     func step() {
         let pointer = Displays.pointer
