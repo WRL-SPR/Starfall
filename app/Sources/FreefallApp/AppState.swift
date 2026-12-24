@@ -341,6 +341,15 @@ final class AppState: ObservableObject {
     @Published var label: BuddyState = .idle
     @Published var tasks: [TaskRecord] = []
     @Published var draft = ""
+    struct Caption {
+        let title: String
+        let text: String
+        let point: CGPoint?
+    }
+    @Published var subtitle: Caption?
+    private var actionPoint: CGPoint?
+    private var captionTask: String?
+    private var answered = false
     @Published var listening = false
     @Published var live = false
     @Published var liveDetail: String?
@@ -1012,7 +1021,15 @@ final class AppState: ObservableObject {
             self.liveDetail = l.error ?? l.provider.map { "\($0.split(separator: ":").last ?? "") · \(Int((l.fps ?? 1).rounded())) fps" }
             if !l.on && self.live { self.endLive(notify: false) }
         }
+        s.events.liveTranscript = { [weak self] t in
+            guard let self, t.final == true || self.listening || self.live else { return }
+            let user = t.role == "user"
+            self.subtitle = Caption(title: user ? (t.final == true ? "내 요청" : "듣는 중") : "답변",
+                                    text: t.text, point: user ? nil : self.actionPoint)
+        }
         s.events.say = { [weak self] text in
+            self?.answered = true
+            self?.subtitle = Caption(title: "답변", text: text, point: self?.actionPoint)
             self?.demoSaid = text
             self?.showAnswer(text)
         }
@@ -1030,6 +1047,7 @@ final class AppState: ObservableObject {
             // The overlay shows the short line (ClientSession); when that
             // line could not say it all, the card has the whole reason.
             let n = CompanionNotice.error(code: e.code, message: e.message)
+            self?.subtitle = Caption(title: "오류", text: n.short, point: self?.actionPoint)
             if n.full != n.short { self?.showProblem(n.full) }
         }
         s.events.clock = { [weak self] c in self?.clock(c) }
@@ -1368,6 +1386,8 @@ final class AppState: ObservableObject {
         beginAudioCapture(requiresLive: false)
         do {
             try mic.start()
+            actionPoint = nil
+            subtitle = nil
             listening = true
             overlay.model.set(state: .listening)
         } catch {
@@ -1503,6 +1523,21 @@ final class AppState: ObservableObject {
     // MARK: - Task bookkeeping
 
     func taskUpdated(_ t: TaskUpdated) {
+        if t.origin == "user" && captionTask != t.task_id && !["done","stopped","failed","cancelled"].contains(t.state) {
+            captionTask = t.task_id
+            answered = false
+            actionPoint = nil
+            subtitle = Caption(title: "내 요청", text: t.title, point: nil)
+        }
+        if captionTask == t.task_id && ["done","stopped","failed","cancelled"].contains(t.state) {
+            captionTask = nil
+            if t.state != "done" || !answered {
+                let ok = t.state == "done"
+                subtitle = Caption(title: ok ? "답변" : "작업 중단",
+                                   text: t.notes?.last ?? (ok ? "작업이 끝났어요." : "완료하지 못했어요."),
+                                   point: actionPoint)
+            }
+        }
         TaskBook.update(t, session: brainSession, mode: effectiveMode.rawValue, in: &tasks)
         // Task ids restart with each brain session; this set is cleared on connect.
         if MemoryPolicy.remembers(t, memoryOn: companion.memoryEnabled, firstRun: forcedMode != nil),
@@ -1514,6 +1549,7 @@ final class AppState: ObservableObject {
     }
 
     func commandDone(_ c: WireCommand, _ out: ExecOutcome) {
+        if out.ok, let point = out.cursor { actionPoint = point }
         var s = Step(id: c.cmd_id, line: c.line, text: Step.words(for: c.line), status: out.ok ? .done : .failed, ok: out.ok, via: out.via)
         if let w = confirmStarted.removeValue(forKey: c.cmd_id) { s.waitedMs = Date().timeIntervalSince(w) * 1000 }
         TaskBook.record(s, session: brainSession, in: &tasks)

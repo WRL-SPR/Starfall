@@ -284,6 +284,9 @@ class Session:
         self.sent_cmd_id = None  # the last cmd_id sent in computer.commands (dispatch.py)
         self.pending = {}
         self.audio = bytearray()
+        self.caption_job = None
+        self.caption_epoch = 0
+        self.caption_at = 0
         # Push to talk ran past MAX_TALK_S: the rest is dropped and input.audio.end says so.
         self.audio_overflow = False
         self.job = None
@@ -550,6 +553,7 @@ class Session:
                 return
             self.audio.extend(payload)
             self.feed_early(payload)
+            self.preview_caption()
             return
         if kind != 1 or (self.ring.newest() and seq <= self.ring.seq):
             raise ValueError("invalid frame kind or sequence")
@@ -607,8 +611,37 @@ class Session:
     def guard_tripped(self):
         return self.frame_guard is not None and bool(self.frame_guard.tripped)
 
+    def reset_caption(self):
+        self.caption_epoch += 1
+        self.caption_at = 0
+        # An in-flight on-device thread cannot be cancelled. Discard its result
+        # and never queue multiple jobs behind the final transcription.
+
+    def preview_caption(self):
+        if not is_local(getattr(self.cfg, "stt", "") or ""):
+            return
+        if self.caption_job is not None and not self.caption_job.done():
+            return
+        if len(self.audio) - self.caption_at < 38400:  # 800 ms, PCM16 at 24 kHz
+            return
+        self.caption_at = len(self.audio)
+        pcm = bytes(self.audio[-48000 * 7:])
+        if heard_speech(pcm[-48000:], 24000):
+            self.caption_job = asyncio.create_task(self.render_caption(pcm, self.caption_epoch))
+
+    async def render_caption(self, pcm, epoch):
+        try:
+            # No remote fallback and no task execution for provisional text.
+            stt = make_stt(self.cfg.stt, self.cfg)
+            text = clean_transcript(await stt.transcribe(pcm, 24000))
+            if epoch == self.caption_epoch and text:
+                await self.emit("speech.caption", role="user", text=text[-220:], final=False)
+        except Exception as exc:
+            log(f"local caption unavailable: {type(exc).__name__}")
+
     def drop_audio(self):
         """Discard the push to talk recording so far, and its early transcription."""
+        self.reset_caption()
         self.audio.clear()
         if self.early is not None:
             self.early.cancel()
@@ -671,6 +704,8 @@ class Session:
             if not text:
                 await self.emit("error", code="audio", message="No speech heard")
                 return
+            if is_local(getattr(self.cfg, "stt", "") or ""):
+                await self.emit("speech.caption", role="user", text=text[:600], final=True)
             failure = "Speech recognized. Task did not start."
             if is_stop(text):
                 # "stop", "arrête", "توقف" ...: stop like Esc twice, even while
@@ -792,6 +827,7 @@ class Session:
                 # Where a spoken "click" lands: the pointer when the talk keys
                 # were released (instant commands).
                 self.request_pointer = _point(d.get("pointer"))
+                self.reset_caption()
                 early, self.early = self.early, None
                 self.transcription = asyncio.create_task(self.listen(bytes(self.audio), early))
                 self.audio.clear()

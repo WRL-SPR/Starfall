@@ -285,6 +285,9 @@ def system_prompt(
     if app_client and not guide and platform == "macos":
         prompt += (
             "\n- For a requested action, verify the requested final state on a fresh screen before reporting success. "
+            "Choose the most reliable available control: named UI elements, app-specific keyboard shortcuts, "
+            "or a visible target on the current screen. Check the target app and focused field before typing. "
+            "Report the verified result concisely in the user's language. "
             "If blocked, explain the last verified step and what remains. Never retry a denied action."
             "\n- In Apple Calculator, when asked to calculate, entering the expression alone is incomplete. "
             "Use the visible equals (=) button once instead of Return, then read the result on the next frame. "

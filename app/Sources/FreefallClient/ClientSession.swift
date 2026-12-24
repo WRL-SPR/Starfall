@@ -1008,6 +1008,8 @@ public final class ClientSession {
                 if let e = l.error { overlay?.model.showError(e) }
                 events.liveState(l)
             }
+        case "speech.caption":
+            if let t = try? env.payload(LiveTranscript.self) { events.liveTranscript(t) }
         case EventType.liveTranscript:
             if let t = try? env.payload(LiveTranscript.self) {
                 if t.role == "user" { overlay?.model.transcript(t.text) } else { overlay?.model.say(t.text) }
