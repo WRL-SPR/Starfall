@@ -26,6 +26,13 @@ public final class UserInputTap {
         return types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
     }()
 
+    // The overlay samples the pointer on display refresh. Only takeover
+    // detection needs to receive each raw movement from the event server.
+    static func eventMask(observeMotion: Bool) -> CGEventMask {
+        let motion = CGEventMask(1) << CGEventType.mouseMoved.rawValue
+        return observeMotion ? mask : mask & ~motion
+    }
+
     /// Reduce a CGEvent to what the arbiter needs. Pure; tests feed synthetic events.
     public static func observe(_ type: CGEventType, _ event: CGEvent, time: Double) -> ObservedInput? {
         let kind: ObservedInput.Kind
@@ -75,7 +82,7 @@ public final class UserInputTap {
     /// Install on the main run loop. Needs Accessibility or Input Monitoring;
     /// returns false (and sets `error`) when the system refuses.
     @discardableResult
-    public func start() -> Bool {
+    public func start(observeMotion: Bool = true) -> Bool {
         let ref = Unmanaged.passUnretained(self).toOpaque()
         let cb: CGEventTapCallBack = { _, type, event, refcon in
             guard let refcon else { return Unmanaged.passUnretained(event) }
@@ -88,7 +95,7 @@ public final class UserInputTap {
             return Unmanaged.passUnretained(event)
         }
         guard let t = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
-                                        eventsOfInterest: Self.mask, callback: cb, userInfo: ref)
+                                        eventsOfInterest: Self.eventMask(observeMotion: observeMotion), callback: cb, userInfo: ref)
         else {
             error = "cannot create the input tap (grant Accessibility or Input Monitoring)"
             return false

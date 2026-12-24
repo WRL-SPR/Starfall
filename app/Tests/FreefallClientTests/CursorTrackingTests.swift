@@ -3,6 +3,15 @@ import CoreGraphics
 @testable import FreefallClient
 
 struct CursorTrackingTests {
+    @Test func eventMaskPreservesTakeoverAndEmergencyKeys() {
+        let normal = UserInputTap.eventMask(observeMotion: true)
+        let background = UserInputTap.eventMask(observeMotion: false)
+        let motion = CGEventMask(1) << CGEventType.mouseMoved.rawValue
+        #expect(normal == UserInputTap.mask)
+        #expect((background ^ normal) == motion)
+        #expect(background & motion == 0)
+        #expect(background & (CGEventMask(1) << CGEventType.keyDown.rawValue) != 0)
+    }
     @Test func testTrackingAtDifferentRefreshRates() {
         for rate in [60.0, 120.0, 144.0] {
             let model = BuddyModel()

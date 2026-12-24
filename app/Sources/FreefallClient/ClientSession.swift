@@ -294,7 +294,7 @@ public final class ClientSession {
             t.onEscape = { [weak self] in
                 DispatchQueue.main.async { self?.escapePressed() }
             }
-            if !t.start() {
+            if !t.start(observeMotion: config.interruptsOnInput || config.mode == .drive) {
                 if config.mode == .drive {
                     events.disconnected("Drive requires Input Monitoring")
                     return
