@@ -326,6 +326,7 @@ public final class OverlayController {
     public var windowNumbers: [Int] { panels.map(\.windowNumber) }
 
     func rebuild() {
+        sleeping = false
         for p in panels {
             p.orderOut(nil)
             OwnWindows.set(p.windowNumber, ignoresMouseEvents: false)  // the number may go to another window of ours
@@ -342,8 +343,21 @@ public final class OverlayController {
         }
     }
 
+    private var sleeping = false
     private var previousFrame = 0.0
     @objc private func refreshFrame(_ link: CADisplayLink) {
+        let rest = !model.followPointer && model.state == .idle && model.confirm == nil &&
+            model.bubble == nil && model.flight == nil && model.tracePath == nil &&
+            model.ink.isEmpty && model.ripple == nil && model.burstStart == nil &&
+            model.holdUntil == nil && drawing.store.items.isEmpty
+        if rest != sleeping {
+            sleeping = rest
+            for panel in panels {
+                if rest { panel.orderOut(nil) } else { panel.orderFrontRegardless() }
+            }
+            if rest { model.pillRect = nil; OwnWindows.setTakingClicks([]) }
+        }
+        if rest { return }
         // Some external monitors ignore preferredFrameRateRange.
         if model.state == .idle && model.confirm == nil && link.timestamp - previousFrame < 0.0075 { return }
         previousFrame = link.timestamp

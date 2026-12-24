@@ -28,6 +28,7 @@ public struct SessionConfig {
     /// the reported frontmost app stay limited to that app.
     public var isPrivate: Bool { captureMode.guardsFrames(targetApp: targetApp) }
     public var captureEnabled = true
+    public var captureOnDemand = false
     /// Without an overlay (freefall-client), confirmations are answered by this policy.
     public var autoConfirm: Bool? = nil
     public var staleMs: Double = 1500
@@ -327,6 +328,8 @@ public final class ClientSession {
         appObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         appObservers.removeAll()
         capturing = true  // no more retries
+        captureEpoch += 1
+        awaitingFrame.removeAll()
         capturer?.stop()
         // Electron apps and browsers asked for their accessibility tree go
         // back as they were: here, not on a capture restart inside the session.
@@ -384,7 +387,7 @@ public final class ClientSession {
         }
         brainVerified = true
         if config.captureEnabled {
-            startCapture()
+            if !config.captureOnDemand { startCapture() }
         } else if config.blankFrames {
             startBlankFrames()
         }
@@ -398,14 +401,38 @@ public final class ClientSession {
     /// the numbering: the brain refuses a frame whose seq is not above the
     /// last one it has.
     func newCapturer() -> ScreenCapturer {
+        let epoch = captureEpoch
         let c = ScreenCapturer(options: configCapture(), clock: clock) { [weak self] f in
             DispatchQueue.main.async {
+                guard self?.captureEpoch == epoch else { return }
                 self?.noteScreenFrame()
                 self?.sendFrame(f)
             }
         }
         c.seq = max(c.seq, lastFrameSeq)
         return c
+    }
+
+    private var captureEpoch = 0
+    private var idleDeadline: Double?
+    private var awaitingFrame: [() -> Void] = []
+
+    private func wakeCapture() {
+        guard config.captureOnDemand, config.captureEnabled, brainVerified else { return }
+        idleDeadline = BuddyModel.now + 12
+        if !capturing { startCapture() }
+    }
+
+    private func restCapture() {
+        guard config.captureOnDemand, config.captureEnabled else { return }
+        captureEpoch += 1
+        capturer?.stop()
+        capturer = nil
+        capturing = false
+        latest = nil
+        idleDeadline = nil
+        awaitingFrame.removeAll()
+        SecureFieldMask.restoreManualAccessibility()
     }
 
     func startCapture() {
@@ -510,7 +537,13 @@ public final class ClientSession {
     /// model task: the title may be model text, so it is never remembered.
     public func sendText(_ text: String, replay: Bool = false) {
         resumeInput()
-        send(EventType.inputTextAppend, InputTextAppend(text: text, replay: replay ? true : nil))
+        wakeCapture()
+        let submit = { [weak self] in
+            self?.send(EventType.inputTextAppend, InputTextAppend(text: text, replay: replay ? true : nil))
+        }
+        if config.captureOnDemand && capturing && latest == nil {
+            awaitingFrame.append { submit() }
+        } else { submit() }
     }
 
     public func sendAudio(_ chunk: Data, seq: UInt32) {
@@ -580,6 +613,7 @@ public final class ClientSession {
 
     /// Push to talk pressed (not Live, which streams continuously).
     public func beginTalk() {
+        wakeCapture()
         talk.begin(keeping: config.onDeviceSpeech != nil)
     }
 
@@ -587,6 +621,7 @@ public final class ClientSession {
     /// "click" (an instant command) lands where the user points. Typed text
     /// carries none: the pointer is then on the popover, not on the app.
     public func endAudio() {
+        wakeCapture()
         talk.end()
         let p = Displays.pointer
         send(EventType.inputAudioEnd, ["pointer": ClientState.Point(x: Double(p.x).rounded(), y: Double(p.y).rounded())])
@@ -635,6 +670,7 @@ public final class ClientSession {
     /// Start the always-on live session (voice + screen). Audio then goes to
     /// the live model continuously via `sendAudio`; no `endAudio` needed.
     public func startLive(provider: String? = nil) {
+        wakeCapture()
         stopped = false
         tap?.resetKillSwitch()
         send(EventType.liveStart, LiveStart(provider: provider, speak: speakLive))
@@ -711,6 +747,9 @@ public final class ClientSession {
         frames[f.seq] = f.mapping
         if frames.count > 64, let oldest = frames.keys.min() { frames[oldest] = nil }
         latest = f.mapping
+        let pending = awaitingFrame
+        awaitingFrame.removeAll()
+        for submit in pending { submit() }
         events.frame(f)
         refreshElements(seq: f.seq, mapping: f.mapping)
     }
@@ -834,6 +873,15 @@ public final class ClientSession {
     }
 
     func publishState(force: Bool = false) {
+        if config.captureOnDemand && config.captureEnabled && !force {
+            guard let deadline = idleDeadline else { return }
+            if BuddyModel.now > deadline && live == nil && !microphoneCapturing && !planning &&
+                !busy && queue.isEmpty && overlay?.model.confirm == nil {
+                if !awaitingFrame.isEmpty { overlay?.model.showError("No screen frame. Check screen recording permission.") }
+                restCapture()
+                return
+            }
+        }
         guard mayTalk else { return }
         let front = Apps.frontmost
         let p = Displays.pointer
@@ -945,6 +993,9 @@ public final class ClientSession {
         case EventType.taskUpdated:
             if let t = try? env.payload(TaskUpdated.self) {
                 if t.state == "done", overlay?.model.state != .error { overlay?.model.set(state: .done) }
+                if ["done", "failed", "stopped", "cancelled"].contains(t.state), idleDeadline != nil {
+                    idleDeadline = BuddyModel.now + 1
+                }
                 events.task(t)
             }
         case EventType.axQuery:
@@ -1359,6 +1410,7 @@ public final class ClientSession {
     public func userStop() {
         stopped = true
         halt(nack: .escape)
+        restCapture()
     }
 
     /// Cancel pending work, release held input, tell the brain.
