@@ -8,6 +8,52 @@ import SwiftUI
 /// user lets the model see Freefall.
 final class OverlayPanel: NSPanel {
     let displayID: CGDirectDisplayID
+    private var sprite: CALayer?
+    private var usingSprite = false
+
+    func render(model: BuddyModel, origin: CGPoint, size: CGSize) {
+        let idle = model.state == .idle && model.confirm == nil && model.bubble == nil &&
+            model.flight == nil && model.tracePath == nil && model.ink.isEmpty &&
+            model.ripple == nil && model.burstStart == nil && model.pose.trail.isEmpty
+        if !idle {
+            if usingSprite {
+                sprite = nil
+                contentView = NSHostingView(rootView: OverlayRootView(model: model, origin: origin, size: size))
+                usingSprite = false
+            }
+            return
+        }
+        if !usingSprite {
+            let surface = NSView(frame: CGRect(origin: .zero, size: size))
+            surface.wantsLayer = true
+            let icon = NSHostingView(rootView: BuddyView(state: .idle).frame(width: 56, height: 56))
+            icon.frame = CGRect(x: 0, y: 0, width: 56, height: 56)
+            icon.wantsLayer = true
+            surface.addSubview(icon)
+            contentView = surface
+            guard let layer = icon.layer else {
+                contentView = NSHostingView(rootView: OverlayRootView(model: model, origin: origin, size: size))
+                return
+            }
+            sprite = layer
+            usingSprite = true
+            model.pillRect = nil
+        }
+        guard let layer = sprite else { return }
+        let tip = model.pose.tip
+        let center = CGPoint(x: tip.x - origin.x + 11,
+                             y: size.height - (tip.y - origin.y + 11) + 1.5 * model.pose.breath)
+        let hidden = !model.visible || !CGRect(origin: .zero, size: size).insetBy(dx: -32, dy: -32).contains(center)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if layer.isHidden != hidden { layer.isHidden = hidden }
+        if !hidden {
+            let scale = 1 + 0.035 * model.pose.breath
+            layer.setAffineTransform(CGAffineTransform(translationX: center.x - 28, y: center.y - 28)
+                .scaledBy(x: scale, y: scale))
+        }
+        CATransaction.commit()
+    }
 
     init(screen: NSScreen, displayID: CGDirectDisplayID) {
         self.displayID = displayID
@@ -290,8 +336,13 @@ public final class OverlayController {
 
     func step() {
         let pointer = Displays.pointer
-        model.advance(pointer: pointer)
-        drawing.step(pointer: pointer, now: model.pose.time)
+        let now = BuddyModel.now
+        model.advance(pointer: pointer, now: now)
+        for panel in panels {
+            let bounds = CGDisplayBounds(panel.displayID)
+            panel.render(model: model, origin: bounds.origin, size: bounds.size)
+        }
+        drawing.step(pointer: pointer, now: now)
         // Clicks pass through except over a pill.
         let pill = model.pillRect?.insetBy(dx: -2, dy: -2)
         // The pill takes clicks once the pointer reaches it, so drive mode
