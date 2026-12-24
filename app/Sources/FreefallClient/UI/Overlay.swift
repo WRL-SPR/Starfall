@@ -8,7 +8,7 @@ import SwiftUI
 /// user lets the model see Freefall.
 final class OverlayPanel: NSPanel {
     let displayID: CGDirectDisplayID
-    private let displayFrame: CGRect
+    private var renderedTime: Double?
     private var sprite: CALayer?
     private var usingSprite = false
 
@@ -19,16 +19,16 @@ final class OverlayPanel: NSPanel {
         if !idle {
             if usingSprite {
                 sprite = nil
-                setFrame(displayFrame, display: false)
+                renderedTime = nil
                 contentView = NSHostingView(rootView: OverlayRootView(model: model, origin: origin, size: size))
                 usingSprite = false
             }
             return
         }
         if !usingSprite {
-            let tile = CGSize(width: min(384, size.width), height: min(384, size.height))
-            setFrame(CGRect(origin: displayFrame.origin, size: tile), display: false)
-            let surface = NSView(frame: CGRect(origin: .zero, size: tile))
+            // Keep the window stationary. Only the idle sprite's layer moves.
+            let surface = NSView(frame: CGRect(origin: .zero, size: size))
+            surface.layer = CALayer()
             surface.wantsLayer = true
             let icon = NSHostingView(rootView: BuddyView(state: .idle).frame(width: 56, height: 56))
             icon.frame = CGRect(x: 0, y: 0, width: 56, height: 56)
@@ -36,7 +36,7 @@ final class OverlayPanel: NSPanel {
             surface.addSubview(icon)
             contentView = surface
             guard let layer = icon.layer else {
-                setFrame(displayFrame, display: false)
+                renderedTime = nil
                 contentView = NSHostingView(rootView: OverlayRootView(model: model, origin: origin, size: size))
                 return
             }
@@ -44,7 +44,8 @@ final class OverlayPanel: NSPanel {
             usingSprite = true
             model.pillRect = nil
         }
-        guard let layer = sprite else { return }
+        guard let layer = sprite, renderedTime != model.pose.time || layer.isHidden == model.visible else { return }
+        renderedTime = model.pose.time
         let tip = model.pose.tip
         let center = CGPoint(x: tip.x - origin.x + 11,
                              y: size.height - (tip.y - origin.y + 11) + 1.5 * model.pose.breath)
@@ -53,16 +54,8 @@ final class OverlayPanel: NSPanel {
         CATransaction.setDisableActions(true)
         if layer.isHidden != hidden { layer.isHidden = hidden }
         if !hidden {
-            // Reposition the small backing surface only when the sprite approaches its edge.
-            let point = CGPoint(x: displayFrame.minX + center.x, y: displayFrame.minY + center.y)
-            if !frame.insetBy(dx: 30, dy: 30).contains(point) {
-                let x = min(max(displayFrame.minX, point.x - frame.width / 2), displayFrame.maxX - frame.width)
-                let y = min(max(displayFrame.minY, point.y - frame.height / 2), displayFrame.maxY - frame.height)
-                let next = CGPoint(x: x.rounded(), y: y.rounded())
-                if frame.origin != next { setFrameOrigin(next) }
-            }
             let scale = 1 + 0.035 * model.pose.breath
-            layer.setAffineTransform(CGAffineTransform(translationX: point.x - frame.minX - 28, y: point.y - frame.minY - 28)
+            layer.setAffineTransform(CGAffineTransform(translationX: center.x - 28, y: center.y - 28)
                 .scaledBy(x: scale, y: scale))
         }
         CATransaction.commit()
@@ -70,7 +63,6 @@ final class OverlayPanel: NSPanel {
 
     init(screen: NSScreen, displayID: CGDirectDisplayID) {
         self.displayID = displayID
-        displayFrame = screen.frame
         super.init(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         level = .screenSaver
         isOpaque = false
@@ -296,6 +288,10 @@ public final class OverlayController {
         timer?.invalidate()
         guard let screen = NSScreen.main else { return }
         let t = screen.displayLink(target: self, selector: #selector(refreshFrame(_:)))
+        let ceiling = Float(min(screen.maximumFramesPerSecond, 120))
+        if ceiling >= 60 {
+            t.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: ceiling, preferred: ceiling)
+        }
         t.add(to: .main, forMode: .common)
         timer = t
         if observer == nil {
@@ -346,7 +342,13 @@ public final class OverlayController {
         }
     }
 
-    @objc private func refreshFrame(_ link: CADisplayLink) { step() }
+    private var previousFrame = 0.0
+    @objc private func refreshFrame(_ link: CADisplayLink) {
+        // Some external monitors ignore preferredFrameRateRange.
+        if model.state == .idle && model.confirm == nil && link.timestamp - previousFrame < 0.0075 { return }
+        previousFrame = link.timestamp
+        step()
+    }
 
     func step() {
         let pointer = Displays.pointer
