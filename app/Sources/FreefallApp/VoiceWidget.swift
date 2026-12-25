@@ -3,6 +3,30 @@ import Combine
 import FreefallClient
 import SwiftUI
 
+enum WidgetDock: String, CaseIterable {
+    case topLeft = "왼쪽 상단", top = "상단 중앙", topRight = "오른쪽 상단"
+    case left = "왼쪽 중앙", right = "오른쪽 중앙"
+    case bottomLeft = "왼쪽 하단", bottom = "하단 중앙", bottomRight = "오른쪽 하단"
+
+    func rect(in frame: CGRect, expanded: Bool) -> CGRect {
+        let margin: CGFloat = 12
+        let width = min(expanded ? 492 : 250, frame.width - 2 * margin)
+        let height: CGFloat = 68
+        let x, y: CGFloat
+        switch self {
+        case .topLeft, .left, .bottomLeft: x = frame.minX + margin
+        case .topRight, .right, .bottomRight: x = frame.maxX - margin - width
+        default: x = (frame.midX - width/2).rounded()
+        }
+        switch self {
+        case .topLeft, .top, .topRight: y = frame.maxY - height - margin
+        case .bottomLeft, .bottom, .bottomRight: y = frame.minY + margin
+        default: y = (frame.midY - height/2).rounded()
+        }
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
+}
+
 private final class OrbPanel: NSPanel {
     var editing = false
     override func animationResizeTime(_ newFrame: NSRect) -> TimeInterval { 0.21 }
@@ -15,9 +39,7 @@ private final class OrbPanel: NSPanel {
     var closeText: (() -> Void)?
     override func cancelOperation(_ sender: Any?) { closeText?() }
     var tapped: (() -> Void)?
-    var moved: (() -> Void)?
     private var start: CGPoint?
-    private var origin = CGPoint.zero
     private var dragging = false
 
     override func sendEvent(_ event: NSEvent) {
@@ -30,25 +52,17 @@ private final class OrbPanel: NSPanel {
         switch event.type {
         case .leftMouseDown:
             start = NSEvent.mouseLocation
-            origin = frame.origin
             dragging = false
         case .leftMouseDragged, .leftMouseUp:
             guard let start else { return }
             let p = NSEvent.mouseLocation
             let dx = p.x - start.x, dy = p.y - start.y
             if hypot(dx, dy) >= 5 { dragging = true }
-            if dragging, let bounds = (NSScreen.screens.first { $0.frame.contains(p) } ?? screen)?.visibleFrame {
-                setFrameOrigin(CGPoint(x: min(max(origin.x+dx, bounds.minX), bounds.maxX-frame.width),
-                                       y: min(max(origin.y+dy, bounds.minY), bounds.maxY-frame.height)))
-            }
             if event.type == .leftMouseUp {
                 self.start = nil
-                if dragging {
-                    saveFrame(usingName: "StarfallComposer")
-                    moved?()
-                } else if abs(start.y - frame.midY) <= 23 {
+                if !dragging && abs(start.y - frame.midY) <= 23 {
                     let dx = start.x - frame.midX
-                    if dx < 67 && dx > -71 { typeText?() }
+                    if dx < 67 && dx > -116 { typeText?() }
                     if dx >= 67 && dx < 120 { tapped?() }
                 }
             }
@@ -64,7 +78,12 @@ final class VoiceWidget {
     private var updates: AnyCancellable?
     private let state: AppState
     private let presentation = ComposerState()
-    private var home: CGRect = .zero
+    private var layoutUpdates = Set<AnyCancellable>()
+    private func place() {
+        guard let frame = NSScreen.screens.first?.visibleFrame else { return }
+        panel.setFrame(state.widgetDock.rect(in: frame, expanded: panel.editing), display: true)
+        if card.isVisible && state.subtitle?.point == nil { display(state.subtitle) }
+    }
     private func resize(_ frame: CGRect) {
         panel.setFrame(frame, display: true, animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     }
@@ -73,19 +92,14 @@ final class VoiceWidget {
         panel.editing = false
         presentation.editing = false
         panel.resignKey()
-        resize(home)
-        panel.setFrameAutosaveName("StarfallComposer")
+        if let f = NSScreen.screens.first?.visibleFrame { resize(state.widgetDock.rect(in: f, expanded: false)) }
     }
     private func edit() {
         guard !panel.editing, !state.live, !state.listening, state.overlay.model.confirm == nil,
-              !state.conversation, let frame = panel.screen?.visibleFrame else { return }
-        home = panel.frame
+              !state.conversation, let frame = NSScreen.screens.first?.visibleFrame else { return }
         card.orderOut(nil)
-        panel.setFrameAutosaveName("")
         panel.editing = true
-        let w = min(492, frame.width - 20)
-        let x = max(frame.minX, min(home.midX - w/2, frame.maxX - w))
-        resize(CGRect(x: x, y: home.minY, width: w, height: 68))
+        resize(state.widgetDock.rect(in: frame, expanded: true))
         panel.makeKeyAndOrderFront(nil)
         presentation.editing = true
     }
@@ -109,7 +123,7 @@ final class VoiceWidget {
          .modifier(CaptionGlass()).padding(8))
         let h = view.fittingSize.height
         let top = anchor.y + (point == nil ? 8 : 32)
-        let y = top + h < frame.maxY - 10 ? top : anchor.y - h - (point == nil ? 70 : 32)
+        let y = top + h < frame.maxY - 10 ? top : anchor.y - h - (point == nil ? 76 : 32)
         let w = width + 16
         let x = min(max(frame.minX + 12, anchor.x - w/2), frame.maxX - w - 12)
         card.contentView = view
@@ -131,16 +145,12 @@ final class VoiceWidget {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.sharingType = .none
         panel.isMovableByWindowBackground = false
-        if let screen = NSScreen.main {
-            panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.midX - 125, y: screen.visibleFrame.minY + 14))
-        }
-        panel.setFrameAutosaveName("StarfallComposer")
-        panel.setFrameUsingName("StarfallComposer")
+        panel.isMovable = false
         panel.closeText = { [weak self] in self?.closeEditor() }
-        panel.moved = { [weak self] in
-            guard let self, self.card.isVisible, self.state.subtitle?.point == nil else { return }
-            self.display(self.state.subtitle)
-        }
+        state.$widgetDock.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.place() }
+            .store(in: &layoutUpdates)
+        NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.place() }.store(in: &layoutUpdates)
         let model = state.overlay.model
         updates = state.$listening.combineLatest(model.$state, model.$confirm.map { $0 != nil }.removeDuplicates(), state.$live)
             .receive(on: DispatchQueue.main)
@@ -179,6 +189,7 @@ final class VoiceWidget {
         card.sharingType = .none
         card.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         subtitles = state.$subtitle.receive(on: DispatchQueue.main).sink { [weak self] in self?.display($0) }
+        place()
         panel.orderFrontRegardless()
     }
 }
@@ -204,8 +215,11 @@ private struct ConversationBar: View {
     }
     var body: some View {
         HStack(spacing: 6) {
-            StarfallEmblem(model: state.overlay.model, listening: state.listening || state.live)
-                .frame(width: 38, height: 44).help("Starfall · 끌어서 이동")
+            if state.listening || state.live {
+                ListeningStar(model: state.overlay.model)
+                    .frame(width: 38, height: 44)
+                    .transition(.opacity.combined(with: .scale(scale: 0.65)))
+            }
             Group {
                 if ui.editing {
                     TextField("무엇을 도와드릴까요?", text: $state.draft)
@@ -230,7 +244,8 @@ private struct ConversationBar: View {
             }.disabled(state.live || ui.icon == "hand.raised.fill")
              .accessibilityLabel(ui.title).help(ui.icon == "mic.fill" ? "연속 대화 시작" : "중지")
         }
-        .buttonStyle(.plain).padding(.horizontal, 7).frame(maxWidth: .infinity).frame(height: 50)
+        .animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .spring(duration: 0.26, bounce: 0.18), value: state.listening)
+        .buttonStyle(.plain).padding(.leading, 16).padding(.trailing, 7).frame(maxWidth: .infinity).frame(height: 50)
         .modifier(BarGlass()).padding(.horizontal, 8).frame(height: 68)
     }
 }
@@ -244,15 +259,6 @@ private struct ListeningBars: View {
                 Capsule().fill(LinearGradient(colors: [.cyan, .indigo], startPoint: .top, endPoint: .bottom)).frame(width: 2.8, height: 4 + k*3 + (5+k*4)*model.micLevel)
             }
         }
-    }
-}
-
-private struct StarfallEmblem: View {
-    let model: BuddyModel
-    let listening: Bool
-    var body: some View {
-        if listening { ListeningStar(model: model) }
-        else { BuddyView(state: .idle).scaleEffect(1.14).offset(x: -1, y: -1) }
     }
 }
 

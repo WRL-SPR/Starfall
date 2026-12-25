@@ -352,7 +352,8 @@ public final class OverlayController {
     private var sleeping = false
     private var previousFrame = 0.0
     @objc private func refreshFrame(_ link: CADisplayLink) {
-        let rest = !model.followPointer && model.state == .idle && model.confirm == nil &&
+        let listeningOnly = model.state == .listening && !model.followPointer
+        let rest = !model.followPointer && (model.state == .idle || listeningOnly) && model.confirm == nil &&
             model.bubble == nil && model.flight == nil && model.tracePath == nil &&
             model.ink.isEmpty && model.ripple == nil && model.burstStart == nil &&
             model.holdUntil == nil && drawing.store.items.isEmpty
@@ -363,7 +364,13 @@ public final class OverlayController {
             }
             if rest { model.pillRect = nil; OwnWindows.setTakingClicks([]) }
         }
-        if rest { return }
+        if rest {
+            if listeningOnly, link.timestamp - previousFrame >= 1.0 / 30 {
+                previousFrame = link.timestamp
+                model.advance(pointer: .zero, now: BuddyModel.now)
+            }
+            return
+        }
         // Some external monitors ignore preferredFrameRateRange.
         if model.state == .idle && model.confirm == nil && link.timestamp - previousFrame < 0.0075 { return }
         previousFrame = link.timestamp
@@ -371,7 +378,7 @@ public final class OverlayController {
     }
 
     func step() {
-        let pointer = Displays.pointer
+        let pointer = model.followPointer ? Displays.pointer : .zero
         let now = BuddyModel.now
         model.advance(pointer: pointer, now: now)
         for panel in panels {
