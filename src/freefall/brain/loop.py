@@ -10,6 +10,7 @@ newest frame, held modifiers and confirmed commands.
 from __future__ import annotations
 
 import asyncio
+from urllib.parse import urlsplit, parse_qs
 import re
 import sys
 import time
@@ -553,6 +554,29 @@ class CommandSink(Protocol):
     def release_all(self) -> list[OSEvent]: ...
 
 
+def browser_lookup_request(task: str) -> bool:
+    """Public web requests, not Finder, in-document searches or quoted dictation."""
+    if re.search(r"하지\s*마|말고|없이|입력해|써\s*줘|붙여|파일|폴더|문서에서|방문\s*기록|메일|비밀번호", task):
+        return False
+    return bool(re.fullmatch(
+        r"\s*(?:(?:맥|맥북|macOS|Mac)(?:의)?\s*(?:키보드\s*)?단축키[를은]?\s*"
+        r"|(?:웹|인터넷|브라우저|구글|네이버)(?:에서|로|으로)?\s*.{0,100}?)"
+        r"(?:찾아|검색해|조사해|알아봐)\s*(?:줘|줄래|주세요|봐|봐줘)?[.?! ]*", task, re.I))
+
+
+def search_page(text: str) -> bool:
+    try:
+        url = urlsplit(text)
+        if url.scheme != 'https' or url.username or url.password:
+            return False
+        if url.hostname == 'search.naver.com':
+            return url.path == '/search.naver' and bool(parse_qs(url.query).get('query'))
+        return (url.hostname in {'www.google.com', 'www.google.co.kr', 'www.bing.com', 'duckduckgo.com'}
+                and url.path in ('/search', '/', '') and bool(parse_qs(url.query).get('q')))
+    except ValueError:
+        return False
+
+
 def arithmetic_return(task, command):
     """A bare Return isn't a reliable evaluation action in Calculator.
     Ask for an explicit target instead, before dispatch or approval."""
@@ -668,6 +692,8 @@ class Brain:
         self.feedback: list[str] = []
         self.transcript: list[str] = []
         self.hints: list[str] = []
+        self.browser_lookup = False
+        self.search_ack_at = None
         # Hints that go to the model but stay out of run logs (the user's memory).
         self.private_hints: list[str] = []
         self.timings: list[ActionTiming] = []
@@ -1833,6 +1859,8 @@ class Brain:
         if cmd.verb == "note" and res.error is None:
             self.tasks.note_for(note_task_id, cmd.args["text"])
         if cmd.verb == "open" and res.error is None:
+            if self.browser_lookup and search_page(cmd.args["text"]):
+                self.search_ack_at = self.clock.now()
             # A URL names a resource, not the browser or mail app that handles it.
             if SCHEME.match(cmd.args["text"].strip()):
                 self._opened = None
@@ -2206,6 +2234,15 @@ class Brain:
                     p = Rejected(p.raw, "Return was not run. If evaluating arithmetic in Calculator, inspect the "
                                  "current display. Click the visible equals button once only if still unevaluated, "
                                  "then read the result. Do not repeat the input or use Return.")
+                if self.browser_lookup and isinstance(p, Command):
+                    if self.search_ack_at is None and p.verb not in ("wait", "inspect") and not (
+                        p.verb == "say" and p.args.get("text", "").strip().endswith("?")
+                    ) and not (
+                        p.verb == "open" and search_page(p.args["text"])
+                    ):
+                        p = Rejected(p.raw, "Search in the browser first. Open a public HTTPS search results URL with a query, or ask if unclear.")
+                    elif p.verb in ("say", "answer", "done") and self.search_ack_at is not None and frame.t <= self.search_ack_at:
+                        p = Rejected(p.raw, "Wait for a new frame showing results before answering.")
                 if isinstance(p, Rejected):
                     self.print(f"rejected: {p.raw!r} ({p.reason})")
                     self.feedback.append(f"rejected {p.raw!r}: {p.reason}")
