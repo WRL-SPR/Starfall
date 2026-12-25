@@ -218,7 +218,7 @@
 "Open Claude Code with Starfall…" = "Claude Code로 스타폴 사용…";
 "Widget assistant" = "위젯 도우미";
 "Voice and text" = "음성 및 텍스트";
-"Claude Code opens in Terminal for each request. Local speech only. Review sharing and actions there." = "요청마다 터미널에서 Claude Code가 열립니다. 음성은 Mac에서 인식하며 화면 공유와 동작은 터미널에서 승인합니다.";
+"Claude Code opens in Terminal and stays for later requests. Local speech only. Review sharing and actions there." = "Claude Code가 터미널에서 열리고 다음 요청에도 같은 터미널을 사용합니다. 음성은 Mac에서 인식하며 화면 공유와 동작은 터미널에서 승인합니다.";
 "Claude Code needs an idle background connection." = "백그라운드 모드에서 연결 후 다시 시도하세요.";
 "Claude voice needs local speech and background mode." = "로컬 음성 모델과 백그라운드 모드가 필요합니다.";
 "Claude request expired. Check Terminal." = "요청 시간이 지났어요. 터미널을 확인해 주세요.";

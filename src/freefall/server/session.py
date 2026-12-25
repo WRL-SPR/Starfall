@@ -259,9 +259,26 @@ def failure_note(result, message: str) -> str:
 
 # How long stop waits for cancelled Live tools to send their "stopped" reply.
 LIVE_TOOL_STOP_WAIT_S = 2.0
+# Starfall widget requests handled by Claude Code (app/Resources/starfall_mcp.py).
+WIDGET_REQUEST_S = 300  # a request's whole life, the same as the app's own timeout
+WIDGET_WAIT_S = 25  # one widget_wait call; under the bridge's own 40 s limit
+WIDGET_HANDOFF_S = 3  # for a waiting terminal to read its request before a new one opens
 
 # Longest push to talk transcribed (24 kHz PCM16 in the buffer); also DeepSeek's cap.
 MAX_TALK_S = 120
+
+
+class WidgetRequest:
+    """One request from the Starfall widget, handled by one Claude Code terminal."""
+
+    def __init__(self, ticket, text):
+        self.ticket = ticket
+        self.text = text
+        self.expires = time.monotonic() + WIDGET_REQUEST_S
+        self.offered = None  # the waiting terminal it was handed to, until that one reads it
+        self.missed = None  # a terminal that did not read it in time and lost it
+        self.owner = None  # the terminal that read it; no other may act on it
+        self.read = asyncio.Event()
 
 
 class Session:
@@ -320,6 +337,9 @@ class Session:
         self.fresh_after = None
         self.capture = None
         self.widget_request = None
+        self.widget_waiters = {}  # Claude Code terminals waiting for a request: id -> Future
+        self.widget_last = None  # the terminal that read the last request
+        self.widget_handoff = None
         self.stops = 0  # stop() calls so far: a screen read begun before one is not returned
         self.transcription = None
         # Transcribes push to talk in the pause before the keys are released
@@ -777,8 +797,46 @@ class Session:
             raise ValueError("invalid widget text")
         if self.mode != "background" or self.guard_tripped() or self.turn_busy():
             raise ValueError("background session is not ready")
-        self.widget_request = (ticket, text, time.monotonic() + 300)
-        await self.emit("starfall.widget", role="ready:" + ticket, text="", final=True)
+        self.widget_request = item = WidgetRequest(ticket, text)
+        waiting = [k for k, f in self.widget_waiters.items() if not f.done()]
+        if waiting:
+            # Prefer the terminal the user has been working in.
+            item.offered = self.widget_last if self.widget_last in waiting else waiting[-1]
+            self.widget_waiters.pop(item.offered).set_result(ticket)
+            self.widget_handoff = asyncio.create_task(self.hand_off_widget(item))
+        else:
+            await self.emit("starfall.widget", role="ready:" + ticket, text="", final=True)
+
+    async def hand_off_widget(self, item):
+        """Reuse the terminal `item` was offered to, or have the app open a new
+        one: the offered terminal may have closed while it waited."""
+        with suppress(TimeoutError):
+            async with asyncio.timeout(WIDGET_HANDOFF_S):
+                await item.read.wait()
+        if self.widget_request is not item:
+            return  # stopped, or already answered
+        if item.read.is_set():
+            await self.emit("starfall.widget", role="reused:" + item.ticket, text="", final=True)
+            return
+        item.missed, item.offered = item.offered, None
+        await self.emit("starfall.widget", role="ready:" + item.ticket, text="", final=True)
+
+    async def wait_widget(self, listener):
+        """Hold a Claude Code terminal's call until a request is offered to it."""
+        if not isinstance(listener, str) or not 0 < len(listener) <= 64:
+            raise ValueError("invalid listener")
+        old = self.widget_waiters.pop(listener, None)
+        if old and not old.done():
+            old.set_result(None)
+        waiter = self.widget_waiters[listener] = asyncio.get_running_loop().create_future()
+        try:
+            async with asyncio.timeout(WIDGET_WAIT_S):
+                return dict(ticket=await waiter)
+        except TimeoutError:
+            return dict(ticket=None)
+        finally:
+            if self.widget_waiters.get(listener) is waiter:
+                del self.widget_waiters[listener]
 
     async def widget_voice(self, ticket, pcm, early):
         try:
@@ -1787,6 +1845,9 @@ class Session:
 
     async def stop(self, notify=True):
         self.widget_request = None
+        if self.widget_handoff:
+            self.widget_handoff.cancel()
+            self.widget_handoff = None
         self.stops += 1
         self.stopping = True
         try:
@@ -1838,25 +1899,39 @@ class Session:
                 with suppress(asyncio.CancelledError):
                     await self.warming
             await self.stop(False)
+            for waiter in self.widget_waiters.values():
+                if not waiter.done():
+                    waiter.set_result(None)
 
     def widget_item(self, args):
         """The live widget request these arguments name, or an error."""
         item = self.widget_request
-        if not item or item[0] != args.get("widget_id") or time.monotonic() >= item[2]:
+        if not item or item.ticket != args.get("widget_id") or time.monotonic() >= item.expires:
             raise ValueError("Stopped or expired Starfall request")
+        listener = args.get("listener")
+        if (listener is not None and listener == item.missed) or (item.offered or listener) != listener:
+            raise ValueError("Another Claude Code terminal has this Starfall request")
+        if item.read.is_set() and item.owner != listener:
+            raise ValueError("Another Claude Code terminal has this Starfall request")
         return item
 
     async def call(self, op, **args):
+        if op == "widget_wait":
+            return await self.wait_widget(args.get("listener"))
         if op in {"widget_input", "widget_answer"} or "widget_id" in args:
             item = self.widget_item(args)
             if op == "widget_input":
-                return item[1]
+                item.owner = self.widget_last = args.get("listener")
+                item.read.set()
+                return item.text
+            if not item.read.is_set():
+                raise ValueError("Read the Starfall request first")
             if op == "widget_answer":
                 answer = args.get("answer")
                 if not isinstance(answer, str) or not answer.strip() or len(answer) > 8000:
                     raise ValueError("Invalid answer")
                 self.widget_request = None
-                await self.emit("starfall.widget", role="answer:" + item[0], text=answer, final=True)
+                await self.emit("starfall.widget", role="answer:" + item.ticket, text=answer, final=True)
                 return "Delivered"
         if op == "starfall_status":
             return dict(mode=self.mode, connected=self.ws is not None, busy=self.turn_busy(), session=self.id)

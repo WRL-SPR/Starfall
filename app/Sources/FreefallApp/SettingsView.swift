@@ -228,7 +228,7 @@ struct SettingsView: View {
                 }
                 .disabled(state.live || state.listening || state.conversation || state.claudeTicket != nil)
                 if state.claudeWidget {
-                    Text(sfText("Claude Code opens in Terminal for each request. Local speech only. Review sharing and actions there.")).font(T.caption)
+                    Text(sfText("Claude Code opens in Terminal and stays for later requests. Local speech only. Review sharing and actions there.")).font(T.caption)
                 }
             }
             brainSection
