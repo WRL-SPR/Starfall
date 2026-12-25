@@ -29,6 +29,7 @@ public struct SessionConfig {
     public var isPrivate: Bool { captureMode.guardsFrames(targetApp: targetApp) }
     public var captureEnabled = true
     public var captureOnDemand = false
+    public var separateCaptions = false
     /// Without an overlay (freefall-client), confirmations are answered by this policy.
     public var autoConfirm: Bool? = nil
     public var staleMs: Double = 1500
@@ -606,7 +607,7 @@ public final class ClientSession {
         }
         events.log("push to talk: transcribed with Apple's on-device speech (\(e.message))")
         if saidOnDeviceNotice {
-            overlay?.model.transcript(text)
+            if !config.separateCaptions { overlay?.model.transcript(text) }
         } else {
             saidOnDeviceNotice = true
             overlay?.model.say(SpeechFallback.notice)
@@ -1095,7 +1096,9 @@ public final class ClientSession {
             if let t = try? env.payload(LiveTranscript.self) { events.liveTranscript(t) }
         case EventType.liveTranscript:
             if let t = try? env.payload(LiveTranscript.self) {
-                if t.role == "user" { overlay?.model.transcript(t.text) } else { overlay?.model.say(t.text) }
+                if !config.separateCaptions {
+                    if t.role == "user" { overlay?.model.transcript(t.text) } else { overlay?.model.say(t.text) }
+                }
                 events.liveTranscript(t)
             }
         case EventType.liveActivity:
@@ -1177,7 +1180,7 @@ public final class ClientSession {
 
     /// A `say` line: the bubble, and the voice unless Live is talking itself.
     func say(_ text: String) {
-        overlay?.model.say(text)
+        if !config.separateCaptions { overlay?.model.say(text) }
         if live == nil, !stopped { speaker?.speak(text) }
         events.say(text)
     }

@@ -943,6 +943,7 @@ final class AppState: ObservableObject {
             cfg.brainURL = url
         }
         cfg.mode = effectiveMode
+        cfg.separateCaptions = true
         cfg.captureOnDemand = effectiveMode == .background && captureMode != .app
         cfg.driveConsent = driveConsent
         cfg.captureMode = captureMode

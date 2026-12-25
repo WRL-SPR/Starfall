@@ -8,10 +8,10 @@ enum WidgetDock: String, CaseIterable {
     case left = "왼쪽 중앙", right = "오른쪽 중앙"
     case bottomLeft = "왼쪽 하단", bottom = "하단 중앙", bottomRight = "오른쪽 하단"
 
-    func rect(in frame: CGRect, expanded: Bool, active: Bool = false) -> CGRect {
+    func rect(in frame: CGRect, expanded: Bool, active: Bool = false, horizontal: CGFloat? = nil) -> CGRect {
         let margin: CGFloat = 12
-        let width = min(active ? 64 : (expanded ? 492 : 250), frame.width - 2 * margin)
-        let height: CGFloat = active ? 64 : 58
+        let width = min(active ? 84 : (expanded ? 492 : 250), frame.width - 2 * margin)
+        let height: CGFloat = active ? 82 : 58
         let x, y: CGFloat
         switch self {
         case .topLeft, .left, .bottomLeft: x = frame.minX + margin
@@ -23,7 +23,9 @@ enum WidgetDock: String, CaseIterable {
         case .bottomLeft, .bottom, .bottomRight: y = frame.minY + margin
         default: y = (frame.midY - height/2).rounded()
         }
-        return CGRect(x: x, y: y, width: width, height: height)
+        let center = horizontal.map { frame.minX + frame.width * $0 - width/2 } ?? x
+        let left = max(frame.minX + margin, min(center, frame.maxX - margin - width))
+        return CGRect(x: left.rounded(), y: y, width: width, height: height)
     }
 }
 
@@ -72,6 +74,8 @@ private final class OrbPanel: NSPanel {
     var tapped: (() -> Void)?
     private var start: CGPoint?
     private var dragging = false
+    private var originX: CGFloat = 0
+    var moved: ((CGFloat) -> Void)?
 
     override func sendEvent(_ event: NSEvent) {
         if editing {
@@ -83,16 +87,26 @@ private final class OrbPanel: NSPanel {
         switch event.type {
         case .leftMouseDown:
             start = convertPoint(toScreen: event.locationInWindow)
+            originX = frame.minX
             dragging = false
         case .leftMouseDragged, .leftMouseUp:
             guard let start else { return }
             let p = convertPoint(toScreen: event.locationInWindow)
             let dx = p.x - start.x, dy = p.y - start.y
             if hypot(dx, dy) >= 5 { dragging = true }
+            if dragging, let f = NSScreen.screens.first?.visibleFrame {
+                let x = min(max(f.minX + 12, originX + dx), f.maxX - frame.width - 12)
+                setFrameOrigin(CGPoint(x: x.rounded(), y: frame.minY))
+                if event.type == .leftMouseUp {
+                    self.start = nil
+                    moved?((frame.midX - f.minX) / f.width)
+                }
+                return
+            }
             if event.type == .leftMouseUp {
                 self.start = nil
                 if nebula {
-                    if !dragging && hypot(start.x - frame.midX, start.y - frame.midY) <= 37 { tapped?() }
+                    if !dragging && hypot(start.x - frame.midX, start.y - (frame.midY + 10)) <= 32 { tapped?() }
                     return
                 }
                 if !dragging && abs(start.y - frame.midY) <= 20 {
@@ -124,9 +138,12 @@ final class VoiceWidget {
             panel.orderOut(nil)
         }
     }
+    private var horizontal: CGFloat? {
+        (UserDefaults.standard.object(forKey: "starfall.horizontal") as? NSNumber).map { CGFloat($0.doubleValue) }
+    }
     private func place() {
         guard let frame = NSScreen.screens.first?.visibleFrame else { return }
-        panel.setFrame(state.widgetDock.rect(in: frame, expanded: panel.editing, active: panel.nebula), display: true)
+        panel.setFrame(state.widgetDock.rect(in: frame, expanded: panel.editing, active: panel.nebula, horizontal: horizontal), display: true)
         if card.isVisible, let lastAnswer { display(lastAnswer) }
     }
     private func resize(_ frame: CGRect) {
@@ -137,13 +154,13 @@ final class VoiceWidget {
         panel.editing = false
         presentation.editing = false
         panel.resignKey()
-        if let f = NSScreen.screens.first?.visibleFrame { resize(state.widgetDock.rect(in: f, expanded: false, active: panel.nebula)) }
+        if let f = NSScreen.screens.first?.visibleFrame { resize(state.widgetDock.rect(in: f, expanded: false, active: panel.nebula, horizontal: horizontal)) }
     }
     private func edit() {
         guard !panel.editing, !state.live, !state.listening, state.overlay.model.confirm == nil,
               !state.conversation, let frame = NSScreen.screens.first?.visibleFrame else { return }
         panel.editing = true
-        resize(state.widgetDock.rect(in: frame, expanded: true))
+        resize(state.widgetDock.rect(in: frame, expanded: true, horizontal: horizontal))
         panel.makeKeyAndOrderFront(nil)
         presentation.editing = true
     }
@@ -201,7 +218,14 @@ final class VoiceWidget {
         panel.isMovableByWindowBackground = false
         panel.isMovable = false
         panel.closeText = { [weak self] in self?.closeEditor() }
-        state.$widgetDock.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.place() }
+        panel.moved = { [weak self] fraction in
+            UserDefaults.standard.set(Double(fraction), forKey: "starfall.horizontal")
+            self?.place()
+        }
+        state.$widgetDock.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
+            UserDefaults.standard.removeObject(forKey: "starfall.horizontal")
+            self?.place()
+        }
             .store(in: &layoutUpdates)
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.place() }.store(in: &layoutUpdates)
@@ -223,7 +247,7 @@ final class VoiceWidget {
                 self.presentation.title = title
                 if changed, self.panel.isVisible, let frame = NSScreen.screens.first?.visibleFrame {
                     self.panel.hasShadow = !self.panel.nebula
-                    self.resize(self.state.widgetDock.rect(in: frame, expanded: false, active: self.panel.nebula))
+                    self.resize(self.state.widgetDock.rect(in: frame, expanded: false, active: self.panel.nebula, horizontal: self.horizontal))
                 }
                 self.updateVisibility()
                 self.panel.typeText = { [weak self] in if !busy { self?.edit() } }
@@ -288,7 +312,7 @@ private struct ConversationBar: View {
             }
         }
         .animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .easeInOut(duration: 0.2), value: ui.icon)
-        .padding(.horizontal, ui.icon == "mic.fill" ? 8 : 0).frame(height: ui.icon == "mic.fill" ? 58 : 64)
+        .padding(.horizontal, ui.icon == "mic.fill" ? 8 : 0).frame(height: ui.icon == "mic.fill" ? 58 : 82)
     }
 
     private var composer: some View {
@@ -349,18 +373,23 @@ private struct NebulaControl: View {
     @StateObject private var flag = NebulaMotion()
     var body: some View {
         Button(action: { if canStop { stop() } }) {
-            ZStack {
-                ListeningStar(model: model, thinking: !listening)
-                    .scaleEffect(1.28)
-                    .shadow(color: .indigo.opacity(0.35), radius: 4)
-                if flag.hovering && canStop {
-                    Image(systemName: "stop.fill").font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.white).frame(width: 22, height: 22)
-                        .background(.indigo.gradient, in: Circle())
-                        .overlay(Circle().stroke(.white.opacity(0.65), lineWidth: 1))
-                        .offset(x: 18, y: 15)
-                }
-            }.frame(width: 64, height: 64).contentShape(Circle())
+            VStack(spacing: 0) {
+                ZStack {
+                    ListeningStar(model: model, thinking: !listening)
+                        .scaleEffect(1.14)
+                        .shadow(color: .indigo.opacity(0.35), radius: 4)
+                    if flag.hovering && canStop {
+                        Image(systemName: "stop.fill").font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.white).frame(width: 22, height: 22)
+                            .background(.indigo.gradient, in: Circle())
+                            .overlay(Circle().stroke(.white.opacity(0.65), lineWidth: 1))
+                            .offset(x: 18, y: 15)
+                    }
+                }.frame(width: 64, height: 62).contentShape(Circle())
+                Text(verbatim: title).font(.system(size: 10, weight: .medium))
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .padding(.horizontal, 7).frame(height: 18).modifier(CaptionGlass())
+            }
         }.buttonStyle(.plain)
          .onHover { flag.hovering = $0 }
          .accessibilityLabel(title).help(canStop ? title + " · 클릭하여 중지" : title)
@@ -373,7 +402,7 @@ private struct ListeningStar: View {
     @StateObject private var flag = NebulaMotion()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        let energy = thinking ? 0.45 : min(1, max(0, model.micLevel))
+        let energy = thinking ? 0.45 : min(1, sqrt(max(0, model.micLevel)) * 1.35)
         let motion = reduceMotion ? 0 : energy
         ZStack {
             // The star stays centred as the translucent wake stretches upwards.
@@ -403,7 +432,10 @@ private struct ListeningStar: View {
             StarfallSpark().fill(.white).frame(width: 19, height: 25)
                 .scaleEffect(1 + motion * 0.22)
                 .shadow(color: .white.opacity(0.45 + energy * 0.55), radius: 2)
-        }.frame(width: 38, height: 38).accessibilityHidden(true)
+        }.frame(width: 38, height: 38)
+         .scaleEffect(thinking || reduceMotion ? 1 : 0.81 + 0.49 * motion)
+         .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: motion)
+         .accessibilityHidden(true)
     }
 }
 

@@ -3,6 +3,18 @@ import Testing
 @testable import FreefallApp
 
 struct WidgetDockTests {
+    @Test func dragPosition() {
+        let f = CGRect(x: -1280, y: 0, width: 1280, height: 800)
+        for expanded in [true, false] {
+            for active in [true, false] {
+                for x: CGFloat in [-1, 0.35, 2] {
+                    let r = WidgetDock.top.rect(in: f, expanded: expanded, active: active, horizontal: x)
+                    #expect(f.contains(r))
+                    if x == 0.35 { #expect(abs(r.midX - (f.minX + x*f.width)) <= 1) }
+                }
+            }
+        }
+    }
     @Test func placement() {
         for f in [CGRect(x: 0, y: 0, width: 5120, height: 1440), CGRect(x: -1280, y: 20, width: 1280, height: 700)] {
             let places = WidgetDock.allCases.map { $0.rect(in: f, expanded: false) }
@@ -11,7 +23,7 @@ struct WidgetDockTests {
                 let a = d.rect(in: f, expanded: false)
                 let b = d.rect(in: f, expanded: true)
                 let star = d.rect(in: f, expanded: false, active: true)
-                #expect(star.size == CGSize(width: 64, height: 64))
+                #expect(star.size == CGSize(width: 84, height: 82))
                 #expect(f.contains(star))
                 #expect(star.minX == a.minX || star.maxX == a.maxX || star.midX == a.midX)
                 #expect(f.contains(a) && f.contains(b))
