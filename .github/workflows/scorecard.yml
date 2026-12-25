@@ -1,13 +1,8 @@
-# OpenSSF Scorecard: weekly and on every push to main, results to code
-# scanning. Never runs on pull requests.
+# OpenSSF Scorecard, started by hand (`gh workflow run scorecard.yml`), results to code scanning.
 name: Scorecard
 
+# To run it by itself, add: push to starfall, schedule (cron "41 5 * * 2"), branch_protection_rule.
 on:
-  push:
-    branches: [main]
-  schedule:
-    - cron: "41 5 * * 2"
-  branch_protection_rule:
   workflow_dispatch:
 
 # Scorecard's result signing allows nothing at the top level but permissions.

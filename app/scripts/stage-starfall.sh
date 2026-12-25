@@ -18,13 +18,14 @@ for lang in en ko; do
     ditto "app/Resources/$lang.lproj" "$dest/Contents/Resources/$lang.lproj"
 done
 cp app/Resources/{Starfall-Claude.command,starfall_mcp.py} "$dest/Contents/Resources/"
+rm -f "$dest/Contents/Resources/starfall_check.py"  # in apps staged before it was removed
 cp LICENSE "$dest/Contents/Resources/Freefall-LICENSE.txt"
-for f in app_status.py calculator.py instant.py brain/loop.py brain/prompt.py server/session.py server/dispatch.py; do
- cp "src/freefall/$f" "$dest/Contents/Resources/brain/python/lib/python3.13/site-packages/freefall/$f"
-done
-# The upstream embedded runtime ships unchecked precompiled modules.
 runtime="$dest/Contents/Resources/brain/python"
-"$runtime/bin/python3" -m compileall -f -q --invalidation-mode checked-hash "$runtime/lib/python3.13/site-packages/freefall/"{app_status.py,calculator.py,instant.py,brain/loop.py,brain/prompt.py,server/session.py,server/dispatch.py}
+package="$runtime/lib/python3.13/site-packages/freefall"
+test -d "$package"
+rsync -a --delete --exclude __pycache__ --exclude .DS_Store src/freefall/ "$package/"
+# The upstream embedded runtime ships unchecked precompiled modules.
+"$runtime/bin/python3" -m compileall -f -q --invalidation-mode checked-hash "$package"
 # Sign only staged bundles. The key must already exist in this user's keychain.
 identity=$(security find-certificate -c 'Starfall Local Development' -Z | awk '/SHA-1 hash:/ {print $NF;exit}')
 app/scripts/sign-starfall.sh "$dest" "$identity"

@@ -44,37 +44,6 @@ public enum AgentCLI: String, CaseIterable, Sendable {
     /// An explicit path for this CLI (absolute; nothing else is tried).
     public var explicitVariable: String? { self == .codex ? "FREEFALL_CODEX_BIN" : nil }
 
-    /// What the card's button does.
-    public var route: AgentRoute {
-        switch self {
-        case .codex: return .provider(ChatGPTPlan.providerName)
-        // Anthropic's terms do not let other apps route requests through a
-        // Claude Free, Pro, Max or Ultra plan, so a signed-in Claude Code
-        // leads to the Anthropic API key instead (docs/onboarding.md).
-        case .claude: return .manual("Anthropic")
-        // No Antigravity route yet; Gemini with a key is the nearest one.
-        case .antigravity: return .manual("Gemini")
-        }
-    }
-
-    /// The card's one line under "Signed in on this Mac".
-    public var cardLine: String {
-        switch self {
-        case .codex: return "Your ChatGPT plan through the Codex CLI. No API key."
-        case .claude: return "Anthropic lets only its own apps use a Claude plan. Add an Anthropic API key instead."
-        case .antigravity: return "Freefall cannot use Antigravity yet. A Gemini API key works today."
-        }
-    }
-
-    /// The card's button.
-    public var buttonTitle: String {
-        switch self {
-        case .codex: return "Use ChatGPT"
-        case .claude: return "Add Anthropic key"
-        case .antigravity: return "Add Gemini key"
-        }
-    }
-
     /// Status output -> a category. The text itself is never kept.
     public func classify(exitCode: Int32, output: String) -> AgentAccount {
         switch self {
@@ -98,14 +67,6 @@ public enum AgentCLI: String, CaseIterable, Sendable {
             return exitCode == 0 ? .signedIn : .signedOut
         }
     }
-}
-
-/// What the card's button does.
-public enum AgentRoute: Equatable, Sendable {
-    /// Switch to this provider now (no key needed).
-    case provider(String)
-    /// Open Configure manually with this provider's key field.
-    case manual(String)
 }
 
 public enum AgentAccount: Equatable, Sendable {

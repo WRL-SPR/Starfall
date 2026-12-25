@@ -28,7 +28,7 @@ struct PopoverView: View {
         VStack(spacing: 0) {
             header.padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 10)
             if let note = state.brainNote, state.status != .connected {
-                brainProblem(note).padding(.horizontal, 14).padding(.bottom, 10)
+                brainProblem(sfMessage(note)).padding(.horizontal, 14).padding(.bottom, 10)
             }
             if state.status == .connected {
                 sending.padding(.horizontal, 14).padding(.bottom, 10)
@@ -39,7 +39,7 @@ struct PopoverView: View {
             askField.padding(.horizontal, 14)
             talkHint.padding(.horizontal, 14).padding(.top, 6)
             if let note = state.talkMovedNote ?? state.shortcutNote {
-                shortcutNotice(note, dismissable: state.talkMovedNote != nil).padding(.horizontal, 14).padding(.top, 6)
+                shortcutNotice(sfMessage(note), dismissable: state.talkMovedNote != nil).padding(.horizontal, 14).padding(.top, 6)
             }
             if let note = state.updateNote {
                 updateNotice(note).padding(.horizontal, 14).padding(.top, 6)
@@ -136,7 +136,7 @@ struct PopoverView: View {
     var sending: some View {
         HStack(spacing: 6) {
             Circle().fill(P.canopy).frame(width: 6, height: 6)
-            Text(state.sendingText).font(T.callout).foregroundStyle(P.ink2).lineLimit(2)
+            Text(sfMessage(state.sendingText)).font(T.callout).foregroundStyle(P.ink2).lineLimit(2)
             Spacer(minLength: 0)
         }
         .accessibilityElement(children: .combine)

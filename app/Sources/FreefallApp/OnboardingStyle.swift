@@ -9,21 +9,21 @@ enum OB {
     struct Pair: Equatable { let light: UInt32, dark: UInt32 }
 
     // Text and surfaces
-    static let inkHex = Pair(light: 0x15171C, dark: 0xF3F4F7)
-    static let ink2Hex = Pair(light: 0x50555F, dark: 0xB4B9C4)
-    static let surfaceHex = Pair(light: 0xFFFFFF, dark: 0x17191F)
-    static let cardHex = Pair(light: 0xF6F7F9, dark: 0x22252D)
-    static let cardOnHex = Pair(light: 0xFFF3EE, dark: 0x3A2620)
+    static let inkHex = Pair(light: 0x1D1D1F, dark: 0xF2F2F3)
+    static let ink2Hex = Pair(light: 0x5C5C61, dark: 0xB0B0B5)
+    static let surfaceHex = Pair(light: 0xFFFFFF, dark: 0x1E1E1E)
+    static let cardHex = Pair(light: 0xEDEDEF, dark: 0x333335)
     /// Buttons and the selected border. White text on it passes AA in both modes.
-    static let actionHex = Pair(light: 0xC93C12, dark: 0xC93C12)
+    static let actionHex = Pair(light: 0x2944E8, dark: 0x445BFF)
     static let actionTextHex = Pair(light: 0xFFFFFF, dark: 0xFFFFFF)
     /// Accent text (links, "Selected"): on surface and card.
-    static let accentTextHex = Pair(light: 0xB33A10, dark: 0xFF9A78)
+    static let accentTextHex = Pair(light: 0x2944E8, dark: 0xA3B2FF)
     /// Granted.
-    static let okHex = Pair(light: 0x137A50, dark: 0x4FD39A)
-    static let lineHex = Pair(light: 0xD5D8DE, dark: 0x3A3E48)
-    /// Hero text on the sky band.
-    static let heroInkHex = Pair(light: 0x15171C, dark: 0xFFFFFF)
+    static let okHex = Pair(light: 0x0F6B45, dark: 0x4FD39A)
+    static let lineHex = Pair(light: 0xDCDCDF, dark: 0x3C3C3E)
+    /// The blue beside the page, and how strongly the other steps' names show on it.
+    static let fieldHex = Pair(light: 0x2944E8, dark: 0x2238BE)
+    static let fieldQuiet = 0.78
 
     static func color(_ p: Pair) -> Color {
         Color(nsColor: NSColor(name: nil) { app in
@@ -36,34 +36,21 @@ enum OB {
     static let ink2 = color(ink2Hex)
     static let surface = color(surfaceHex)
     static let card = color(cardHex)
-    static let cardOn = color(cardOnHex)
     static let action = color(actionHex)
     static let actionText = color(actionTextHex)
     static let accentText = color(accentTextHex)
     static let ok = color(okHex)
     static let line = color(lineHex)
-    static let heroInk = color(heroInkHex)
+    static let field = color(fieldHex)
 
     /// Text drawn on a background; the contrast test walks this list.
     static let textPairs: [(name: String, text: Pair, on: Pair)] = [
         ("ink on surface", inkHex, surfaceHex), ("ink2 on surface", ink2Hex, surfaceHex),
         ("ink on card", inkHex, cardHex), ("ink2 on card", ink2Hex, cardHex),
-        ("ink on selected card", inkHex, cardOnHex), ("ink2 on selected card", ink2Hex, cardOnHex),
         ("accent on surface", accentTextHex, surfaceHex), ("accent on card", accentTextHex, cardHex),
-        ("accent on selected card", accentTextHex, cardOnHex),
         ("ok on card", okHex, cardHex), ("ok on surface", okHex, surfaceHex),
         ("button text", actionTextHex, actionHex),
     ]
-
-    /// The sky band: day in light mode, dusk in dark mode. Hero text sits on
-    /// its lightest (light) or darkest (dark) stop; both are checked.
-    static let skyLight: [UInt32] = [0xA9C6F2, 0xD3DCEF, 0xF8D9C2, 0xF6BE9E]
-    static let skyDark: [UInt32] = [0x121A33, 0x1E2747, 0x3B2E4A, 0x5A3542]
-
-    static func sky(_ scheme: ColorScheme) -> LinearGradient {
-        LinearGradient(colors: (scheme == .dark ? skyDark : skyLight).map { Color(nsColor: NSColor(hex: $0)) },
-                       startPoint: .top, endPoint: .bottom)
-    }
 
     // MARK: - WCAG
 
@@ -104,14 +91,14 @@ extension View {
     @MainActor
     func obControl(_ label: String, hint: String, value: String? = nil) -> some View {
         if OBAccessibilityLog.recording { OBAccessibilityLog.entries.append(.init(label: label, hint: hint, control: true)) }
-        return accessibilityLabel(label).accessibilityHint(hint).accessibilityValue(value ?? "")
+        return accessibilityLabel(sfText(label)).accessibilityHint(sfText(hint)).accessibilityValue(sfText(value ?? ""))
     }
 
     /// Something VoiceOver reads that is not a control (a heading, a status).
     @MainActor
     func obLabel(_ label: String) -> some View {
         if OBAccessibilityLog.recording { OBAccessibilityLog.entries.append(.init(label: label, hint: nil, control: false)) }
-        return accessibilityLabel(label)
+        return accessibilityLabel(sfText(label))
     }
 }
 
@@ -121,13 +108,13 @@ struct OBPrimaryButton: ButtonStyle {
     @Environment(\.isEnabled) var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(.body, weight: .bold))
+            .font(.system(.body, weight: .medium))
             .foregroundStyle(OB.actionText)
-            .padding(.horizontal, 20)
-            .frame(minHeight: 38)
-            .background(RoundedRectangle(cornerRadius: 10).fill(OB.action))
+            .padding(.horizontal, 16)
+            .frame(minHeight: 30)
+            .background(Capsule().fill(OB.action))
             .opacity(enabled ? (configuration.isPressed ? 0.85 : 1) : 0.45)
-            .contentShape(RoundedRectangle(cornerRadius: 10))
+            .contentShape(Capsule())
     }
 }
 
@@ -135,14 +122,13 @@ struct OBSecondaryButton: ButtonStyle {
     @Environment(\.isEnabled) var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(.body, weight: .semibold))
+            .font(.body)
             .foregroundStyle(OB.ink)
-            .padding(.horizontal, 16)
-            .frame(minHeight: 36)
-            .background(RoundedRectangle(cornerRadius: 10).fill(OB.card))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(OB.line, lineWidth: 1))
+            .padding(.horizontal, 14)
+            .frame(minHeight: 28)
+            .background(Capsule().fill(OB.card))
             .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.45)
-            .contentShape(RoundedRectangle(cornerRadius: 10))
+            .contentShape(Capsule())
     }
 }
 
@@ -154,62 +140,18 @@ struct OBTextButton: ButtonStyle {
         configuration.label
             .font(.system(.body, weight: .medium))
             .foregroundStyle(accent ? OB.accentText : OB.ink2)
-            .padding(.vertical, 6).padding(.horizontal, 4)
+            .padding(.vertical, 4)
             .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.45)
             .contentShape(Rectangle())
     }
 }
 
-/// A selectable card: icon, title, one line, and who gets the data. The
-/// selected card has a thick border and a "Selected" tag, not colour alone.
-struct OBChoiceCard: View {
-    let icon: String
-    let title: String
-    let line: String
-    var footnote: String?
-    let selected: Bool
-    var enabled = true
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 10) {
-                    Image(systemName: icon).font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(selected ? OB.actionText : OB.ink)
-                        .frame(width: 30, height: 30)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(selected ? OB.action : OB.surface))
-                        .accessibilityHidden(true)
-                    Text(title).font(.system(.title3, weight: .semibold)).foregroundStyle(OB.ink)
-                    Spacer(minLength: 4)
-                    if selected {
-                        Label("Selected", systemImage: "checkmark.circle.fill")
-                            .font(.system(.callout, weight: .semibold)).foregroundStyle(OB.accentText)
-                            .labelStyle(.titleAndIcon)
-                    }
-                }
-                Text(line).font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
-                if let footnote {
-                    Text(footnote).font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: 14).fill(selected ? OB.cardOn : OB.card))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(selected ? OB.action : OB.line, lineWidth: selected ? 2.5 : 1))
-            .contentShape(RoundedRectangle(cornerRadius: 14))
-            .opacity(enabled ? 1 : 0.6)
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
-        .obControl(title, hint: [line, footnote].compactMap { $0 }.joined(separator: ". "),
-                   value: selected ? "Selected" : "Not selected")
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-    }
+/// The line between two rows.
+struct OBLine: View {
+    var body: some View { Rectangle().fill(OB.line).frame(height: 1).accessibilityHidden(true) }
 }
 
-/// A two or three way choice drawn as pills (pure SwiftUI so it renders to PNG).
+/// A two or three way choice drawn as a segmented control (pure SwiftUI so it renders to PNG).
 struct OBSegments<V: Hashable>: View {
     let label: String
     let options: [(value: V, title: String)]
@@ -217,27 +159,24 @@ struct OBSegments<V: Hashable>: View {
     var enabled = true
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 0) {
             ForEach(options.indices, id: \.self) { i in
                 let o = options[i]
                 let on = o.value == selection
                 Button { selection = o.value } label: {
-                    HStack(spacing: 5) {
-                        if on { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).accessibilityHidden(true) }
-                        Text(o.title).font(.system(.callout, weight: on ? .semibold : .regular))
-                    }
+                    Text(sfText(o.title)).font(.system(.callout, weight: on ? .semibold : .regular))
                     .foregroundStyle(on ? OB.actionText : OB.ink)
-                    .padding(.horizontal, 12).frame(minHeight: 30)
-                    .background(Capsule().fill(on ? OB.action : OB.surface))
-                    .overlay(Capsule().stroke(on ? Color.clear : OB.line, lineWidth: 1))
+                    .padding(.horizontal, 12).frame(minHeight: 24)
+                    .background(Capsule().fill(on ? OB.action : Color.clear))
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .obControl("\(label): \(o.title)", hint: "Choose \(o.title) for \(label.lowercased())",
+                .obControl("\(sfText(label)): \(sfText(o.title))", hint: "Choose this one",
                            value: on ? "Selected" : "Not selected")
                 .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
             }
         }
+        .padding(2).background(Capsule().fill(OB.card))
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.5)
     }
@@ -254,15 +193,14 @@ struct OBSwitch: View {
         Button { isOn.toggle() } label: {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.system(.body, weight: .semibold)).foregroundStyle(OB.ink)
+                    Text(sfText(title)).font(.body).foregroundStyle(OB.ink)
                     if let detail {
-                        Text(detail).font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
+                        Text(sfText(detail)).font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer(minLength: 8)
-                Text(isOn ? "On" : "Off").font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
                 ZStack(alignment: isOn ? .trailing : .leading) {
-                    Capsule().fill(isOn ? OB.action : OB.line).frame(width: 38, height: 22)
+                    Capsule().fill(isOn ? OB.action : Color(nsColor: .tertiaryLabelColor)).frame(width: 38, height: 22)
                     Circle().fill(.white).frame(width: 18, height: 18).padding(2)
                         .shadow(color: .black.opacity(0.2), radius: 1, y: 0.5)
                 }
@@ -283,13 +221,11 @@ struct OBStatusTag: View {
     var offText = "Off"
     var body: some View {
         HStack(spacing: 5) {
-            Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 13, weight: .semibold))
-            Text(on ? onText : offText).font(.system(.callout, weight: .semibold))
+            if on { Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)) }
+            Text(sfText(on ? onText : offText)).font(.callout)
         }
         .foregroundStyle(on ? OB.ok : OB.ink2)
-        .padding(.horizontal, 10).frame(minHeight: 26)
-        .background(Capsule().fill(OB.surface))
-        .overlay(Capsule().stroke(on ? OB.ok : OB.line, lineWidth: 1))
+        .frame(minHeight: 28)
     }
 }
 
@@ -297,10 +233,8 @@ struct OBKeycap: View {
     let text: String
     var small = false
     var body: some View {
-        Text(text).font(.system(small ? .callout : .title3, design: .rounded, weight: .semibold)).foregroundStyle(OB.ink)
-            .padding(.horizontal, small ? 7 : 12).frame(minWidth: small ? 32 : 44, minHeight: small ? 26 : 40)
-            .background(RoundedRectangle(cornerRadius: 9).fill(OB.surface))
-            .overlay(RoundedRectangle(cornerRadius: 9).stroke(OB.line, lineWidth: 1))
-            .shadow(color: .black.opacity(0.08), radius: 0, y: 2)
+        Text(text).font(.system(small ? .callout : .body, weight: .medium)).foregroundStyle(OB.ink)
+            .padding(.horizontal, small ? 7 : 10).frame(minWidth: small ? 28 : 34, minHeight: small ? 22 : 28)
+            .background(RoundedRectangle(cornerRadius: 5).fill(OB.card))
     }
 }

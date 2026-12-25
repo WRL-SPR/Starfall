@@ -19,6 +19,10 @@ final class UpdateController: NSObject {
         case installing
     }
 
+    /// Starfall has no releases of its own yet, and src/freefall/update.py asks
+    /// for Freefall's: until both change, nothing in the app offers an update.
+    static let offered = false
+
     let state: AppState
     let installer: UpdateInstaller
     let appURL: URL

@@ -855,12 +855,23 @@ public final class SecureFieldMask: @unchecked Sendable {
         "company.thebrowser.Browser",  // Arc
         "com.vivaldi.Vivaldi",
         "com.operasoftware.Opera", "com.operasoftware.OperaGX",
+        "at.studio.AsideBrowser",
     ]
 
     /// Is this app asked for AXManualAccessibility: a Chromium browser, or an
     /// app built on Electron.
     static func wantsManualAccessibility(bundleID: String?, electron: Bool) -> Bool {
-        electron || bundleID.map(chromiumBrowsers.contains) ?? false
+        // Bundle ids are compared as macOS does, whatever their case.
+        electron || bundleID.map { id in chromiumBrowsers.contains { $0.caseInsensitiveCompare(id) == .orderedSame } } ?? false
+    }
+
+    /// A browser, or an app built on one (Electron).
+    static func drawsWebPages(pid: pid_t) -> Bool {
+        guard let app = NSRunningApplication(processIdentifier: pid) else { return false }
+        let id = app.bundleIdentifier
+        if ["com.apple.Safari", "com.apple.SafariTechnologyPreview", "org.mozilla.firefox"].contains(id) { return true }
+        let electron = app.bundleURL?.appendingPathComponent("Contents/Frameworks/Electron Framework.framework")
+        return wantsManualAccessibility(bundleID: id, electron: electron.map { FileManager.default.fileExists(atPath: $0.path) } ?? false)
     }
 
     /// Turn the flag on unless it already is.

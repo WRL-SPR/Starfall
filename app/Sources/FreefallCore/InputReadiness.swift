@@ -79,9 +79,9 @@ public enum InputReadiness {
         if !p.screenRecordingWorks { off.append("Screen Recording") }
         if !p.accessibility { off.append(controlName) }
         guard !off.isEmpty else { return nil }
-        return "Already on for Freefall in System Settings? macOS can keep the entry of an older copy after an "
-            + "update or a rebuild. In \(off.joined(separator: " and ")), select Freefall, remove it with -, "
-            + "add this copy with +, then quit and reopen Freefall."
+        return "Already on for Starfall in System Settings? macOS can keep the entry of an older copy after an "
+            + "update or a rebuild. In \(off.joined(separator: " and ")), select Starfall, remove it with -, "
+            + "add this copy with +, then quit and reopen Starfall."
     }
 
     public static func accessibility(controlName: String = ControlPermission.name()) -> Problem {

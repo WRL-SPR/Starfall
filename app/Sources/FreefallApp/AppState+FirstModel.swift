@@ -35,10 +35,21 @@ extension AppState {
             }
             done()
         }
-        checkCodexSignIn { finish() }
+        checkChatGPTSignIn { finish() }
         listOllamaModels { models in
             pulled = models
             finish()
+        }
+    }
+
+    /// Speech never chosen: macOS's own model when it is on this Mac, so
+    /// talking works with no key and no download. A saved OpenAI key keeps the cloud.
+    func pickFirstSpeech() {
+        guard defaults.object(forKey: "speechModel") == nil, !voiceLocal, !keyIsSaved("OPENAI_API_KEY") else { return }
+        let locale = AppleSpeech.locale(voiceLanguage: voiceLanguage)
+        Task { @MainActor [weak self] in
+            guard await AppleSpeech.state(locale) == .ready, let self, self.defaults.object(forKey: "speechModel") == nil else { return }
+            self.speechModel = LocalSpeechModel.apple.id
         }
     }
 

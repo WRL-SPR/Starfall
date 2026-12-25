@@ -116,7 +116,8 @@ public final class BuddyModel: ObservableObject {
     var lastStateChange: Double = 0
     var errorStart: Double?
     var stateReset: Double?
-    var rawLevel: Double = 0
+    /// The microphone level as it came last (`micLevel` is the smoothed one).
+    public private(set) var rawLevel: Double = 0
 
     public init() {
         let p = Displays.pointer

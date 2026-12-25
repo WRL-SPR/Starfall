@@ -109,12 +109,12 @@ public final class BrainProcess {
     }
 
     /// The brain URL's port is held by another program and our brain listens
-    /// on the next free one: one sentence for Settings > Brain, else nil.
+    /// on the next free one: one sentence for Settings > Models > Brain, else nil.
     public var movedNote: String? {
         tokenLock.lock()
         defer { tokenLock.unlock() }
         guard running, let o = owner, o.port != o.requested else { return nil }
-        return "Port \(o.requested) is used by another program (not a Freefall brain), so Freefall's brain "
+        return "Port \(o.requested) is used by another program (not a Starfall brain), so Starfall's brain "
             + "listens on \(o.port) this time."
     }
 

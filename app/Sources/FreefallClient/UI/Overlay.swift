@@ -53,7 +53,7 @@ final class OverlayPanel: NSPanel {
             if usingSprite {
                 sprite = nil
                 renderedTime = nil
-                contentView = NSHostingView(rootView: OverlayRootView(model: model, origin: origin, size: size))
+                contentView = OverlayHost(rootView: OverlayRootView(model: model, origin: origin, size: size))
                 usingSprite = false
             }
             return
@@ -70,7 +70,7 @@ final class OverlayPanel: NSPanel {
             contentView = surface
             guard let layer = icon.layer else {
                 renderedTime = nil
-                contentView = NSHostingView(rootView: OverlayRootView(model: model, origin: origin, size: size))
+                contentView = OverlayHost(rootView: OverlayRootView(model: model, origin: origin, size: size))
                 return
             }
             sprite = layer
@@ -131,6 +131,11 @@ final class OverlayPanel: NSPanel {
     }
 }
 
+/// The panel is never the key window, so its buttons must take the first click.
+final class OverlayHost: NSHostingView<OverlayRootView> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 struct PillFrameKey: PreferenceKey {
     static var defaultValue: CGRect = .null
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
@@ -147,6 +152,16 @@ struct OverlayRootView: View {
     let size: CGSize
 
     func local(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - origin.x, y: p.y - origin.y) }
+
+    static let pillBox = CGSize(width: 600, height: 60)
+
+    /// Where the confirmation goes: below the companion, on screen.
+    static func pillCenter(companion: CGPoint, size: CGSize) -> CGPoint {
+        let x = min(max(companion.x, pillBox.width / 2), max(size.width - pillBox.width / 2, pillBox.width / 2))
+        // 40 pt at the top: the menu bar, also where the screen has a notch.
+        let y = min(max(companion.y + Theme.Buddy.pillGap + 15, 40 + pillBox.height / 2), size.height - pillBox.height / 2)
+        return CGPoint(x: x, y: y)
+    }
 
     var body: some View {
         let pose = model.pose
@@ -181,12 +196,15 @@ struct OverlayRootView: View {
                         .allowsHitTesting(false)
                 }
                 // Pill: centred on the body centre, its centre 22 pt + half height below it.
+            }
+            // Also with the companion hidden: an unseen question is a "no".
+            if model.confirm != nil, onThisScreen {
                 PillContent(model: model, time: pose.time)
                     .background(GeometryReader { g in
                         Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
                     })
-                    .frame(width: 600, height: 60)
-                    .position(x: center.x, y: center.y + Theme.Buddy.pillGap + 15)
+                    .frame(width: Self.pillBox.width, height: Self.pillBox.height)
+                    .position(Self.pillCenter(companion: center, size: size))
             }
         }
         .coordinateSpace(name: "overlay")
@@ -352,7 +370,7 @@ public final class OverlayController {
             let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? CGMainDisplayID()
             let p = OverlayPanel(screen: screen, displayID: id)
             let b = CGDisplayBounds(id)
-            let host = NSHostingView(rootView: OverlayRootView(model: model, origin: b.origin, size: b.size))
+            let host = OverlayHost(rootView: OverlayRootView(model: model, origin: b.origin, size: b.size))
             p.contentView = host
             p.orderFrontRegardless()
             OwnWindows.set(p.windowNumber, ignoresMouseEvents: p.ignoresMouseEvents)
@@ -389,7 +407,8 @@ public final class OverlayController {
     }
 
     func step() {
-        let pointer = model.followPointer ? Displays.pointer : .zero
+        // A confirmation needs the real pointer too, or its buttons never take a click.
+        let pointer = model.followPointer || model.confirm != nil ? Displays.pointer : .zero
         let now = BuddyModel.now
         model.advance(pointer: pointer, now: now)
         for panel in panels {

@@ -19,5 +19,5 @@
 - [ ] No new dependency, or it is pinned to an exact version and the reason is in the PR.
 - [ ] No new network endpoint, telemetry or hosted service; anything local listens on loopback only.
 - [ ] Safety rules hold: dry run by default, Esc twice stops everything, secure text fields are never read,
-      sends, deletes, purchases, payments and credentials still ask first.
+      sends, deletes, purchases, payments and credentials still ask first (on a ChatGPT or Claude plan: see SECURITY.md).
 - [ ] Docs updated for anything a user or contributor will notice.
