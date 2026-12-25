@@ -215,3 +215,4 @@
 "Instructions the model follows in one app only, such as how to sign emails in your mail app. An app's notes are sent only with requests while that app is the one Starfall works in or the one in front, never for other apps. They never turn confirmations off." = "특정 앱에서만 적용할 지침입니다. 해당 앱이 전면에 있거나 스타폴이 조작할 때만 전송되며 승인 절차에는 영향을 주지 않습니다.";
 
 "Dismiss all" = "모두 닫기";
+"Open Claude Code with Starfall…" = "Claude Code로 스타폴 사용…";

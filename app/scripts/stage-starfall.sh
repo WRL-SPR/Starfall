@@ -17,6 +17,7 @@ cp app/Resources/Starfall.icns "$dest/Contents/Resources/AppIcon.icns"
 for lang in en ko; do
     ditto "app/Resources/$lang.lproj" "$dest/Contents/Resources/$lang.lproj"
 done
+cp app/Resources/{Starfall-Claude.command,starfall_mcp.py} "$dest/Contents/Resources/"
 cp LICENSE "$dest/Contents/Resources/Freefall-LICENSE.txt"
 for f in app_status.py calculator.py instant.py brain/loop.py brain/prompt.py server/session.py server/dispatch.py; do
  cp "src/freefall/$f" "$dest/Contents/Resources/brain/python/lib/python3.13/site-packages/freefall/$f"

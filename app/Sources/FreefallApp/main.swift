@@ -376,6 +376,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         installMenu()
         refreshIndicator()
     }
+    @objc func launchClaude() {
+        guard let script = Bundle.main.url(forResource: "Starfall-Claude", withExtension: "command") else { NSSound.beep(); return }
+        NSWorkspace.shared.open([script], withApplicationAt: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"), configuration: NSWorkspace.OpenConfiguration()) { _, error in
+            if let error { DispatchQueue.main.async { NSApp.presentError(error) } }
+        }
+    }
+
     @objc func toggleWidget() { state.showWidget.toggle() }
 
     func statusMenu() -> NSMenu {
@@ -397,6 +404,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let widget = NSMenuItem(title: state.showWidget ? sfText("Hide widget") : sfText("Show widget"), action: #selector(toggleWidget), keyEquivalent: "")
         widget.target = self
         m.addItem(widget)
+        let claude = NSMenuItem(title: sfText("Open Claude Code with Starfall…"), action: #selector(launchClaude), keyEquivalent: "")
+        claude.target = self
+        m.addItem(claude)
         let settings = NSMenuItem(title: sfText("Settings…"), action: #selector(openSettingsWindow), keyEquivalent: ",")
         settings.target = self
         m.addItem(settings)

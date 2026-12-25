@@ -1803,6 +1803,29 @@ class Session:
             await self.stop(False)
 
     async def call(self, op, **args):
+        if op == "starfall_status":
+            return dict(mode=self.mode, connected=self.ws is not None, busy=self.turn_busy(), session=self.id)
+        if op == "starfall_observe":
+            self.idle()
+            if self.ws is None or self.mode != "background" or self.platform != "macos":
+                raise ValueError("Connect Starfall in macOS background mode")
+            before = self.ring.newest()
+            seq = before.seq if before else -1
+            await self.emit("starfall.frame.request")
+            if not await self.ring.wait_for(lambda f: f.seq > seq, 6):
+                raise ValueError("No fresh screen. Check Starfall permissions and resume if stopped.")
+            self.idle()
+            if self.mode != "background" or self.frames_held is not None:
+                raise ValueError("Screen unavailable")
+            await self.fresh()
+            f = self.ring.newest()
+            return dict(jpeg=f.b64(), seq=f.seq, width=f.width, height=f.height, session=self.id)
+        if op == "starfall_act":
+            f = self.ring.newest()
+            if (self.ws is None or self.mode != "background" or args.get("session") != self.id
+                    or not f or [f.width, f.height] != args.get("size")):
+                raise ValueError("Session or display changed. Observe again.")
+            op = "act"
         if self.local and op == "run_task":
             self.validate_mode(args.get("mode") or self.mode)
         if self.local and op in ("observe", "run_task", "act", "decide") and not self.capture:

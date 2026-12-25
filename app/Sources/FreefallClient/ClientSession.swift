@@ -1024,6 +1024,9 @@ public final class ClientSession {
                 seenCmds.reset()  // a new session numbers its commands from 1 again
                 events.connected(c)
             }
+        case "starfall.frame.request":
+            guard !stopped, !takeoverPending, config.mode == .background else { return }
+            wakeCapture()
         case EventType.labelUpdated:
             if let l = try? env.payload(LabelUpdated.self) {
                 // The first response can take seconds. A confirmation
