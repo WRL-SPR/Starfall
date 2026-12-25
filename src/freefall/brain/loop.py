@@ -553,6 +553,17 @@ class CommandSink(Protocol):
     def release_all(self) -> list[OSEvent]: ...
 
 
+def arithmetic_return(task, command):
+    """A bare Return isn't a reliable evaluation action in Calculator.
+    Ask for an explicit target instead, before dispatch or approval."""
+    if not isinstance(command, Command) or command.verb != "press" or command.args.get("keys") != ["return"]:
+        return False
+    return bool(re.search(
+        r"(?:[0-9일이삼사오육칠팔구십백천만영공]+)\s*(?:더하기|빼기|곱하기|나누기|[+×÷*/−-])\s*[0-9일이삼사오육칠팔구십백천만영공]+",
+        task,
+    ) and not re.search(r"검색|찾아|보내|입력만|search|send|email|https?://", task, re.I))
+
+
 class Brain:
     # A mutating line, or a line a `point` returns, that is denied, declined
     # or fails stops the run (public #296): the lines after it were planned
@@ -2190,6 +2201,11 @@ class Brain:
                     self._log("after_rejected", turn=turn, raw=p.raw)
                     skipped.append(p.raw)
                     continue
+                if (self.cfg.app_client and self.cfg.background and resolve_platform(self.cfg.platform) == "macos"
+                        and arithmetic_return(self.task, p)):
+                    p = Rejected(p.raw, "Return was not run. If evaluating arithmetic in Calculator, inspect the "
+                                 "current display. Click the visible equals button once only if still unevaluated, "
+                                 "then read the result. Do not repeat the input or use Return.")
                 if isinstance(p, Rejected):
                     self.print(f"rejected: {p.raw!r} ({p.reason})")
                     self.feedback.append(f"rejected {p.raw!r}: {p.reason}")

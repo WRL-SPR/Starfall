@@ -178,6 +178,8 @@ public final class ClientSession {
     lazy var voice = VoicePlayer()
     var lastState: ClientState?
     var lastFocus: (role: String, title: String, context: String)?
+    private var refreshCommand: String?
+    private var focusPID: pid_t?
     var lastFocusAfter: String?  // the last command run when `lastFocus` was read
     var lastRanCmd: String?  // cmd_id of the last command this client finished
     var seenCmds = SeenCommands()  // each cmd_id runs once per session
@@ -904,20 +906,29 @@ public final class ClientSession {
         // Each read carries the last command that had run when it started
         // (`after_cmd`): the brain discards a read that a later focus-moving
         // command may have made stale, however late the read arrives.
+        let recipient: NSRunningApplication?
+        if config.mode == .background, config.targetApp == nil, !config.isPrivate {
+            recipient = executor.launchingPath == nil
+                ? (executor.lastPID ?? front?.processIdentifier).flatMap { NSRunningApplication(processIdentifier: $0) }
+                : nil
+        } else {
+            recipient = AXSearch.app(target: config.targetApp, bound: capturer?.bound)
+        }
         if AXPermission.trusted, !readingFocus {
             readingFocus = true
-            let app = AXSearch.app(target: config.targetApp, bound: capturer?.bound)
+            let app = recipient
             let after = lastRanCmd
             DispatchQueue.global(qos: .utility).async { [weak self] in
                 let f = AXSearch.focus(of: app)
                 DispatchQueue.main.async {
+                    self?.focusPID = app?.processIdentifier
                     self?.lastFocus = f
                     self?.lastFocusAfter = after
                     self?.readingFocus = false
                 }
             }
         }
-        let focus = lastFocus
+        let focus = recipient != nil && focusPID == recipient?.processIdentifier && AXPermission.trusted ? lastFocus : nil
         var s = ClientState(held: executor.held.names, frontmostApp: frontName, pointerX: p.x.rounded(), pointerY: p.y.rounded(),
                             axFocus: focus.map { ($0.role, $0.title) }, focusContext: focus?.context,
                             focusAfterCmd: lastFocusAfter)
@@ -933,6 +944,16 @@ public final class ClientSession {
         // Only on change, and the pointer only coarsely, to keep traffic low.
         var coarse = s
         coarse.pointer = .init(x: (p.x / 50).rounded() * 50, y: (p.y / 50).rounded() * 50)
+        // After an action, repeat the steady focus once beyond the server's
+        // stale-report interval even when the mouse and UI are stationary.
+        if let id = lastRanCmd, id != refreshCommand {
+            refreshCommand = id
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.35) { [weak self] in
+                guard let self, self.lastRanCmd == id, self.mayTalk else { return }
+                self.lastState = nil
+                self.publishState()
+            }
+        }
         guard coarse != lastState else { return }
         lastState = coarse
         var data = (try? JSONValue.from(s)) ?? [:]

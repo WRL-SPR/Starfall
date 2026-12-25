@@ -3,12 +3,85 @@ import Combine
 import FreefallClient
 import SwiftUI
 
+private final class OrbPanel: NSPanel {
+    var editing = false
+    override var canBecomeKey: Bool { editing }
+    var typeText: (() -> Void)?
+    var closeText: (() -> Void)?
+    override func cancelOperation(_ sender: Any?) { closeText?() }
+    var tapped: (() -> Void)?
+    var moved: (() -> Void)?
+    private var start: CGPoint?
+    private var origin = CGPoint.zero
+    private var dragging = false
+
+    override func sendEvent(_ event: NSEvent) {
+        if editing {
+            if event.type == .keyDown && event.keyCode == 53 && (firstResponder as? NSTextView)?.hasMarkedText() != true {
+                closeText?()
+            } else { super.sendEvent(event) }
+            return
+        }
+        switch event.type {
+        case .leftMouseDown:
+            start = NSEvent.mouseLocation
+            origin = frame.origin
+            dragging = false
+        case .leftMouseDragged, .leftMouseUp:
+            guard let start else { return }
+            let p = NSEvent.mouseLocation
+            let dx = p.x - start.x, dy = p.y - start.y
+            if hypot(dx, dy) >= 5 { dragging = true }
+            if dragging, let bounds = (NSScreen.screens.first { $0.frame.contains(p) } ?? screen)?.visibleFrame {
+                setFrameOrigin(CGPoint(x: min(max(origin.x+dx, bounds.minX), bounds.maxX-frame.width),
+                                       y: min(max(origin.y+dy, bounds.minY), bounds.maxY-frame.height)))
+            }
+            if event.type == .leftMouseUp {
+                self.start = nil
+                if dragging {
+                    saveFrame(usingName: "FreefallConversationBar")
+                    moved?()
+                } else if abs(start.y - frame.midY) <= 23 {
+                    let dx = start.x - frame.midX
+                    if dx < -3 && dx > -53 { typeText?() }
+                    if dx > 3 && dx < 53 { tapped?() }
+                }
+            }
+        default: super.sendEvent(event)
+        }
+    }
+}
+
 /// Keep the compact control independent of pointer and per-frame pose updates.
 final class VoiceWidget {
-    private let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 72, height: 72),
+    private let panel = OrbPanel(contentRect: NSRect(x: 0, y: 0, width: 124, height: 68),
                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private var updates: AnyCancellable?
     private let state: AppState
+    private var compact: NSView?
+    private var home: CGRect = .zero
+    private func closeEditor() {
+        guard panel.editing else { return }
+        panel.resignKey()
+        panel.editing = false
+        panel.contentView = compact
+        panel.setFrame(home, display: true)
+        panel.setFrameAutosaveName("FreefallConversationBar")
+    }
+    private func edit() {
+        guard !panel.editing, !state.live, !state.listening, state.overlay.model.confirm == nil,
+              !state.conversation, let frame = panel.screen?.visibleFrame else { return }
+        home = panel.frame
+        card.orderOut(nil)
+        panel.setFrameAutosaveName("")
+        panel.editing = true
+        let w = min(460, frame.width - 20)
+        let x = max(frame.minX, min(home.midX - w/2, frame.maxX - w))
+        let editor = PromptBar(state: state, width: w, close: { [weak self] in self?.closeEditor() })
+        panel.contentView = NSHostingView(rootView: editor)
+        panel.setFrame(CGRect(x: x, y: home.minY, width: w, height: 68), display: true)
+        panel.makeKeyAndOrderFront(nil)
+    }
     private var subtitles: AnyCancellable?
     private var expiry: DispatchWorkItem?
     private let card = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
@@ -45,16 +118,22 @@ final class VoiceWidget {
         panel.level = .floating
         panel.backgroundColor = .clear
         panel.isOpaque = false
-        panel.hasShadow = false
+        panel.hasShadow = true
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.sharingType = .none
-        panel.isMovableByWindowBackground = true
+        panel.isMovableByWindowBackground = false
         if let screen = NSScreen.main {
-            panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.midX - 36, y: screen.visibleFrame.minY + 14))
+            panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.midX - 62, y: screen.visibleFrame.minY + 14))
         }
-        panel.setFrameAutosaveName("FreefallGlassOrb")
+        panel.setFrameAutosaveName("FreefallConversationBar")
+        panel.setFrameUsingName("FreefallConversationBar")
+        panel.closeText = { [weak self] in self?.closeEditor() }
+        panel.moved = { [weak self] in
+            guard let self, self.card.isVisible, self.state.subtitle?.point == nil else { return }
+            self.display(self.state.subtitle)
+        }
         let model = state.overlay.model
         updates = state.$listening.combineLatest(model.$state, model.$confirm.map { $0 != nil }.removeDuplicates(), state.$live)
             .receive(on: DispatchQueue.main)
@@ -73,7 +152,11 @@ final class VoiceWidget {
                     else if busy { self.state.stop() }
                     else { self.state.beginConversation() }
                 }
-                self.panel.contentView = NSHostingView(rootView: view)
+                self.panel.typeText = { [weak self] in if !busy { self?.edit() } }
+                self.panel.tapped = view.action
+                if self.panel.editing && (busy || listening || confirming || live) { self.closeEditor() }
+                self.compact = NSHostingView(rootView: ConversationBar(control: view, edit: self.panel.typeText!))
+                if !self.panel.editing { self.panel.contentView = self.compact }
             }
         card.backgroundColor = .clear
         card.isOpaque = false
@@ -88,34 +171,56 @@ final class VoiceWidget {
     }
 }
 
-private struct InputBars: View {
+private struct PromptBar: View {
+    @ObservedObject var state: AppState
+    let width: CGFloat
+    let close: () -> Void
+    @FocusState private var focused: Bool
+    private func submit() {
+        guard state.overlay.model.confirm == nil, !state.listening, !state.live,
+              !state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        state.ask(state.draft)
+        if state.draft.isEmpty { close() }
+    }
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(action: close) { Image(systemName: "chevron.backward") }.help("접기 · Esc")
+            TextField("무엇을 도와드릴까요?", text: $state.draft)
+                .textFieldStyle(.plain).font(.system(size: 16)).focused($focused).onSubmit(submit)
+                .onAppear { DispatchQueue.main.async { focused = true } }
+            Button(action: submit) {
+                Image(systemName: "arrow.up.circle.fill").font(.system(size: 27))
+                    .foregroundStyle(state.draft.isEmpty ? Color.secondary : Color.accentColor)
+            }.help("보내기 · Return")
+        }.buttonStyle(.plain).padding(.horizontal, 16).frame(width: width-16, height: 50)
+         .modifier(BarGlass()).frame(width: width, height: 68)
+    }
+}
+
+private struct ListeningBars: View {
     @ObservedObject var model: BuddyModel
     var body: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 2.5) {
             ForEach(0..<5, id: \.self) { i in
-                Capsule().fill(.red.gradient).frame(width: 3.5, height: 5 + (1 - Double(abs(i-2))*0.26) * (4 + 20*model.micLevel))
+                let k = Double(2 - abs(i-2))
+                Capsule().fill(.red.gradient).frame(width: 2.8, height: 4 + k*3 + (5+k*4)*model.micLevel)
             }
         }
     }
 }
 
-private struct FreefallMark: View {
+private struct ConversationBar: View {
+    let control: VoiceControl
+    let edit: () -> Void
     var body: some View {
-        Canvas { context, _ in
-            var wing = Path()
-            wing.move(to: CGPoint(x: 2, y: 8))
-            wing.addQuadCurve(to: CGPoint(x: 27, y: 8), control: CGPoint(x: 14.5, y: -4))
-            wing.addLine(to: CGPoint(x: 17, y: 24))
-            wing.addQuadCurve(to: CGPoint(x: 12, y: 24), control: CGPoint(x: 14.5, y: 28))
-            wing.closeSubpath()
-            context.fill(wing, with: .linearGradient(Gradient(colors: [.cyan, .blue, .indigo]),
-                startPoint: .zero, endPoint: CGPoint(x: 22, y: 26)))
-            var trail = Path()
-            trail.move(to: CGPoint(x: 8, y: 9))
-            trail.addQuadCurve(to: CGPoint(x: 21, y: 9), control: CGPoint(x: 14.5, y: 17))
-            context.stroke(trail, with: .color(.white), style: StrokeStyle(lineWidth: 2.3, lineCap: .round))
-            context.fill(Path(ellipseIn: CGRect(x: 12.5, y: 16, width: 4, height: 4)), with: .color(.white))
-        }.frame(width: 29, height: 29)
+        HStack(spacing: 0) {
+            Button(action: edit) {
+                Image(systemName: "keyboard").font(.system(size: 19, weight: .medium))
+                    .frame(width: 49, height: 46).contentShape(Rectangle())
+            }.buttonStyle(.plain).help("키보드로 입력").accessibilityLabel("키보드로 입력")
+            Capsule().fill(.primary.opacity(0.2)).frame(width: 1, height: 17)
+            control
+        }.frame(width: 108,height: 50).modifier(BarGlass()).frame(width: 124,height: 68)
     }
 }
 
@@ -126,32 +231,23 @@ private struct VoiceControl: View {
     let active: Bool
     let locked: Bool
     let action: () -> Void
-
     var body: some View {
         Button(action: action) {
             Group {
-                if icon == "waveform" { InputBars(model: model) }
-                else if icon == "mic.fill" { FreefallMark() }
+                if icon == "waveform" { ListeningBars(model: model) }
                 else { Image(systemName: icon).font(.system(size: 19, weight: .medium)) }
-            }
-                .frame(width: 52, height: 52)
-                .contentShape(Circle())
-                .modifier(OrbGlass(active: active))
-        }
-        .buttonStyle(.plain)
-        .disabled(locked)
-        .accessibilityLabel(title)
-        .help(active ? "대화 종료" : icon == "stop.fill" ? "중지" : "연속 대화 시작 · 1초 쉬면 전송")
-        .frame(width: 72, height: 72)
+            }.frame(width: 49,height: 46).contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(locked).accessibilityLabel(title)
+         .help(active ? "대화 종료" : icon == "stop.fill" ? "중지" : "연속 대화 · ⌃⇧Space 길게 눌러 한 번 말하기")
     }
 }
 
-private struct OrbGlass: ViewModifier {
-    let active: Bool
+private struct BarGlass: ViewModifier {
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
-            content.glassEffect(.regular.tint(active ? Color.red.opacity(0.12) : nil).interactive(), in: Circle())
-        } else { content.background(.regularMaterial, in: Circle()) }
+            content.glassEffect(.regular.interactive(), in: Capsule())
+                .overlay(Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.62), .white.opacity(0.08), .white.opacity(0.32)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.8))
+        } else { content.background(.regularMaterial, in: Capsule()) }
     }
 }
 
