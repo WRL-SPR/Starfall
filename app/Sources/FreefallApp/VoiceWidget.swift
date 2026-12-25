@@ -169,7 +169,7 @@ final class VoiceWidget {
         guard let frame = (screen ?? panel.screen ?? NSScreen.main)?.visibleFrame else { return }
         let width = min(input ? 440 : 570, frame.width - 32)
         let view = NSHostingView(rootView: VStack(alignment: .leading, spacing: 5) {
-            Text(verbatim: caption.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+            Text(verbatim: sfText(caption.title)).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
             Text(verbatim: caption.text).font(.system(size: 17, weight: .medium)).foregroundStyle(.primary)
                 .lineLimit(7).truncationMode(.head).fixedSize(horizontal: false, vertical: true)
         }.padding(15).frame(width: width, alignment: .leading)
@@ -302,7 +302,7 @@ private struct ConversationBar: View {
     var body: some View {
         Group {
             if ui.icon != "mic.fill" {
-                NebulaControl(model: state.overlay.model, title: ui.title, listening: ui.icon == "waveform",
+                NebulaControl(model: state.overlay.model, title: sfText(ui.title), listening: ui.icon == "waveform",
                               canStop: !state.live && ui.icon != "hand.raised.fill", stop: mic)
                     .transition(.opacity.combined(with: .scale(scale: 0.86)))
             } else {
@@ -323,31 +323,31 @@ private struct ConversationBar: View {
                         .background(LinearGradient(colors: [.cyan, .indigo], startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
                         .overlay(Circle().strokeBorder(.white.opacity(0.45), lineWidth: 0.7))
                         .frame(width: 28, height: 32).contentShape(Rectangle())
-                }.accessibilityLabel("위젯 숨기기").help("위젯 숨기기")
+                }.accessibilityLabel(sfText("Hide widget")).help(sfText("Hide widget"))
                  .transition(.opacity.combined(with: .scale(scale: 0.8)))
             }
             Group {
                 if ui.editing {
-                    TextField("무엇을 도와드릴까요?", text: $state.draft)
+                    TextField(sfText("How can I help?"), text: $state.draft)
                         .textFieldStyle(.plain).focused($focused).onSubmit(submit)
                         .onAppear { DispatchQueue.main.async { focused = true } }
                 } else {
                     Button(action: edit) {
-                        Text(verbatim: ui.icon == "mic.fill" ? (state.draft.isEmpty ? "무엇을 도와드릴까요?" : state.draft) : ui.title)
+                        Text(verbatim: ui.icon == "mic.fill" ? (state.draft.isEmpty ? sfText("How can I help?") : state.draft) : ui.title)
                             .lineLimit(1).foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                    }.help("클릭하여 입력")
+                    }.help(sfText("Click to type"))
                 }
             }.font(.system(size: ui.editing ? 16 : 13)).frame(maxWidth: .infinity, alignment: .leading)
             if ui.editing && !state.draft.isEmpty {
-                Button(action: submit) { Image(systemName: "arrow.up.circle.fill").font(.system(size: 24)).foregroundStyle(Color.accentColor) }.help("보내기")
+                Button(action: submit) { Image(systemName: "arrow.up.circle.fill").font(.system(size: 24)).foregroundStyle(Color.accentColor) }.help(sfText("Send"))
             }
             Button(action: mic) {
                 Group {
                     Image(systemName: ui.icon).font(.system(size: 18, weight: .medium))
                 }.frame(width: 38,height: 38).contentShape(Rectangle())
             }.disabled(state.live || ui.icon == "hand.raised.fill")
-             .accessibilityLabel(ui.title).help(ui.icon == "mic.fill" ? "연속 대화 시작" : "중지")
+             .accessibilityLabel(sfText(ui.title)).help(ui.icon == "mic.fill" ? sfText("Start conversation") : sfText("Stop"))
         }
         .animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .spring(duration: 0.26, bounce: 0.18), value: state.listening)
         .buttonStyle(.plain).padding(.leading, ui.hover && ui.icon == "mic.fill" ? 4 : 16).padding(.trailing, 7).frame(maxWidth: .infinity).frame(height: 40)

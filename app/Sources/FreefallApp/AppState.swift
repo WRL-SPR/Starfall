@@ -192,6 +192,12 @@ final class AppState: ObservableObject {
     @Published var showWidget = UserDefaults.standard.object(forKey: "starfall.showWidget") as? Bool ?? true {
         didSet { UserDefaults.standard.set(showWidget, forKey: "starfall.showWidget") }
     }
+    @Published var interfaceLanguage = InterfaceLanguage.current {
+        didSet {
+            UserDefaults.standard.set(interfaceLanguage.rawValue, forKey: InterfaceLanguage.key)
+            NotificationCenter.default.post(name: .init("StarfallLanguageChanged"), object: nil)
+        }
+    }
     @Published var widgetDock: WidgetDock {
         didSet { defaults.set(widgetDock.rawValue, forKey: "starfall.widgetDock") }
     }

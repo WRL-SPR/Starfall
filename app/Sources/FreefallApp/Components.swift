@@ -55,7 +55,7 @@ struct ModeSegments: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(disabled ? "Turn on Allow Drive mode in Settings first" : m.note)
+                .help(disabled ? sfText("Turn on Allow Drive mode in Settings first") : m.note)
                 .accessibilityLabel(m.title)
                 .accessibilityAddTraits(mode == m ? .isSelected : [])
             }
@@ -69,18 +69,18 @@ struct ModeSegments: View {
 extension InputMode {
     var title: String {
         switch self {
-        case .dryRun: return "Dry-run"
-        case .background: return "Background"
-        case .drive: return "Drive"
-        case .guide: return "Guide"
+        case .dryRun: return sfText("Dry-run")
+        case .background: return sfText("Background")
+        case .drive: return sfText("Drive")
+        case .guide: return sfText("Guide")
         }
     }
     var note: String {
         switch self {
-        case .dryRun: return "Shows what it would do. Nothing is clicked."
-        case .background: return "Acts in your apps while you keep working. Your pointer stays put."
-        case .drive: return "Uses your real mouse and keyboard. Move to take over."
-        case .guide: return "Explains, points and draws. You do the clicking; it never acts."
+        case .dryRun: return sfText("Shows what it would do. Nothing is clicked.")
+        case .background: return sfText("Acts in your apps while you keep working. Your pointer stays put.")
+        case .drive: return sfText("Uses your real mouse and keyboard. Move to take over.")
+        case .guide: return sfText("Explains, points and draws. You do the clicking; it never acts.")
         }
     }
 }

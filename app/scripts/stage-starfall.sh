@@ -14,6 +14,9 @@ if test -f "$dest/Contents/MacOS/Freefall"; then
 fi
 cp app/Resources/Starfall-Info.plist "$dest/Contents/Info.plist"
 cp app/Resources/Starfall.icns "$dest/Contents/Resources/AppIcon.icns"
+for lang in en ko; do
+    ditto "app/Resources/$lang.lproj" "$dest/Contents/Resources/$lang.lproj"
+done
 cp LICENSE "$dest/Contents/Resources/Freefall-LICENSE.txt"
 for f in app_status.py instant.py brain/loop.py brain/prompt.py server/session.py server/dispatch.py; do
  cp "src/freefall/$f" "$dest/Contents/Resources/brain/python/lib/python3.13/site-packages/freefall/$f"
