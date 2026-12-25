@@ -754,6 +754,7 @@ final class AppState: ObservableObject {
 
     /// Start the local brain if needed (and allowed), then open the session.
     func connect() {
+        endConversation()
         reconnectWork?.cancel()  // a connect now replaces a scheduled retry
         reconnectWork = nil
         let attempt = UUID()
@@ -1010,6 +1011,7 @@ final class AppState: ObservableObject {
             // Only a connection that was up, or a retry, recovers by itself:
             // a session refused before it opened (Drive without Input
             // Monitoring) would only fail again.
+            self.endConversation()
             let lost = self.status == .connected || self.reconnectAttempt > 0
             self.status = .unreachable(why)
             self.failPending(why)
@@ -1021,6 +1023,7 @@ final class AppState: ObservableObject {
             self.liveDetail = l.error ?? l.provider.map { "\($0.split(separator: ":").last ?? "") · \(Int((l.fps ?? 1).rounded())) fps" }
             if !l.on && self.live { self.endLive(notify: false) }
         }
+        s.endConversation = { [weak self] in self?.endConversation() }
         s.events.liveTranscript = { [weak self] t in
             guard let self, t.final == true || self.listening || self.live else { return }
             let user = t.role == "user"
@@ -1043,6 +1046,7 @@ final class AppState: ObservableObject {
             self?.commandDone(c, out)
         }
         s.events.error = { [weak self] e in
+            self?.endConversation()
             if e.code == "insert" || e.code == "bad_event" { self?.insertFinished(ok: false, dryRun: false) }
             // The overlay shows the short line (ClientSession); when that
             // line could not say it all, the card has the whole reason.
@@ -1202,6 +1206,7 @@ final class AppState: ObservableObject {
     }
 
     func stop() {
+        endConversation()
         pendingText.removeAll()  // a request still waiting for the brain is dropped too
         session?.userStop()
         cancelFirstLook("Stopped before it finished.")
@@ -1231,6 +1236,7 @@ final class AppState: ObservableObject {
                 self.overlay.model.setMicLevel(lv)
             }
         }
+        let automatic = conversation && !requiresLive
         mic.onChunk = { [weak self] c in
             guard let self else { return }
             self.audioWatchLock.lock()
@@ -1238,8 +1244,15 @@ final class AppState: ObservableObject {
             self.audioWatchLock.unlock()
             guard current == gen else { return }
             if requiresLive && !self.live { return }
-            self.audioSeq &+= 1
-            self.session?.sendAudio(c, seq: self.audioSeq)
+            if automatic {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.audioGeneration == gen, self.conversation, self.listening else { return }
+                    self.acceptChunk(c)
+                }
+            } else {
+                self.audioSeq &+= 1
+                self.session?.sendAudio(c, seq: self.audioSeq)
+            }
             self.noteAudio(gen, at: self.audioClock())
         }
         stopAudioWatch?()
@@ -1370,7 +1383,59 @@ final class AppState: ObservableObject {
     }
 
     /// Push to talk: hold ⌃Space. In Live mode the mic is already open.
-    func startListening() {
+    @Published private(set) var conversation = false
+    private var detector = TurnDetector()
+    private var resumeTurn: DispatchWorkItem?
+
+    func beginConversation() {
+        guard !listening, !live, !conversation, status == .connected, voiceKeptLocal else {
+            subtitle = Caption(title: "대화", text: "로컬 음성 모델과 연결 상태를 확인해 주세요.", point: nil)
+            return
+        }
+        conversation = true
+        startListening(automatic: true)
+        if !listening { endConversation() }
+    }
+
+    func endConversation() {
+        guard conversation else { return }
+        conversation = false
+        resumeTurn?.cancel()
+        resumeTurn = nil
+        if listening {
+            endAudioCapture()
+            mic.stop()
+            listening = false
+            if detector.speaking { session?.discardTalk() }
+            overlay.model.set(state: .idle)
+            subtitle = nil
+        }
+    }
+
+    private func acceptChunk(_ c: Data) {
+        var data = c
+        switch detector.feed(c) {
+        case .wait: return
+        case .timeout:
+            endConversation()
+            subtitle = Caption(title: "대화 종료", text: "시간이 지나 마이크를 껐어요.", point: nil)
+            return
+        case .begin(let lead):
+            subtitle = nil
+            session?.beginTalk()
+            data = lead
+        case .append: break
+        case .submit:
+            stopListening(submitTurn: true)
+            return
+        }
+        audioSeq &+= 1
+        session?.sendAudio(data, seq: audioSeq)
+    }
+
+    func startListening(automatic: Bool = false) {
+        guard automatic == conversation else { return }
+        detector = TurnDetector()
         session?.stopSpeaking()  // the talk shortcut silences Freefall at once
         guard !listening, !live else { return }
         guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
@@ -1382,12 +1447,12 @@ final class AppState: ObservableObject {
         if session == nil || status != .connected { connect() }
         session?.resumeInput()
         mic.deviceID = chosenMicrophone
-        session?.beginTalk()
+        if !automatic { session?.beginTalk() }
         beginAudioCapture(requiresLive: false)
         do {
             try mic.start()
             actionPoint = nil
-            subtitle = nil
+            if !automatic || subtitle?.title != "답변" { subtitle = nil }
             listening = true
             overlay.model.set(state: .listening)
         } catch {
@@ -1396,7 +1461,8 @@ final class AppState: ObservableObject {
         }
     }
 
-    func stopListening() {
+    func stopListening(submitTurn: Bool = false) {
+        if conversation && !submitTurn { endConversation(); return }
         guard listening, !live else { return }
         mic.stop()
         endAudioCapture()
@@ -1531,6 +1597,19 @@ final class AppState: ObservableObject {
         }
         if captionTask == t.task_id && ["done","stopped","failed","cancelled"].contains(t.state) {
             captionTask = nil
+            if conversation {
+                if t.state == "done" {
+                    let next = DispatchWorkItem { [weak self] in
+                        guard let self, self.conversation, self.voiceKeptLocal,
+                              self.status == .connected, self.overlay.model.confirm == nil,
+                              self.captionTask == nil else { self?.endConversation(); return }
+                        self.startListening(automatic: true)
+                        if !self.listening { self.endConversation() }
+                    }
+                    resumeTurn = next
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.9, execute: next)
+                } else { endConversation() }
+            }
             if t.state != "done" || !answered {
                 let ok = t.state == "done"
                 subtitle = Caption(title: ok ? "답변" : "작업 중단",
@@ -1549,7 +1628,19 @@ final class AppState: ObservableObject {
     }
 
     func commandDone(_ c: WireCommand, _ out: ExecOutcome) {
-        if out.ok, let point = out.cursor { actionPoint = point }
+        if out.ok {
+            if let point = out.cursor { actionPoint = point }
+            else if let pid = session?.executor.lastPID, c.line.hasPrefix("open ") || actionPoint == nil,
+                    let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String: Any]],
+                    let window = windows.first(where: { ($0["kCGWindowOwnerPID"] as? Int32) == pid && ($0["kCGWindowLayer"] as? Int) == 0 }),
+                    let b = window["kCGWindowBounds"] as? [String: CGFloat],
+                    let x = b["X"], let y = b["Y"], let width = b["Width"] {
+                actionPoint = CGPoint(x: x + width / 2, y: y + 18)
+            }
+            if let point = actionPoint, let old = subtitle, old.title == "내 요청", old.point != point {
+                subtitle = Caption(title: old.title, text: old.text, point: point)
+            }
+        }
         var s = Step(id: c.cmd_id, line: c.line, text: Step.words(for: c.line), status: out.ok ? .done : .failed, ok: out.ok, via: out.via)
         if let w = confirmStarted.removeValue(forKey: c.cmd_id) { s.waitedMs = Date().timeIntervalSince(w) * 1000 }
         TaskBook.record(s, session: brainSession, in: &tasks)

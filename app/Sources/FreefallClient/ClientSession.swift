@@ -612,6 +612,14 @@ public final class ClientSession {
     }
 
     /// Push to talk pressed (not Live, which streams continuously).
+    public var endConversation: (() -> Void)?
+    public func discardTalk() {
+        talk.end()
+        _ = talk.take()
+        send("input.audio.discard", [String: String]())
+        restCapture()
+    }
+
     public func beginTalk() {
         wakeCapture()
         talk.begin(keeping: config.onDeviceSpeech != nil)
@@ -1424,6 +1432,7 @@ public final class ClientSession {
         queue.removeAll()
         insertPending = false
         if scope == .escape {
+            endConversation?()
             voice.flush()
             escapePressed()
         }
