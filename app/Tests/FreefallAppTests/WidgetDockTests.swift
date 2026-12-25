@@ -11,7 +11,7 @@ struct WidgetDockTests {
                 let a = d.rect(in: f, expanded: false)
                 let b = d.rect(in: f, expanded: true)
                 let star = d.rect(in: f, expanded: false, active: true)
-                #expect(star.size == CGSize(width: 88, height: 88))
+                #expect(star.size == CGSize(width: 64, height: 64))
                 #expect(f.contains(star))
                 #expect(star.minX == a.minX || star.maxX == a.maxX || star.midX == a.midX)
                 #expect(f.contains(a) && f.contains(b))
@@ -25,6 +25,12 @@ struct WidgetDockTests {
 }
 
 struct AnswerLayoutTests {
+    @Test func compactAnswersOnly() {
+        #expect(!AnswerLayout.shows("듣는 중"))
+        #expect(!AnswerLayout.shows("내 요청"))
+        #expect(AnswerLayout.shows("답변"))
+        #expect(AnswerLayout.shows("오류"))
+    }
     @Test func nearActionOrBottom() {
         let screen = CGRect(x: -1440, y: 20, width: 1440, height: 900)
         let size = CGSize(width: 586, height: 120)

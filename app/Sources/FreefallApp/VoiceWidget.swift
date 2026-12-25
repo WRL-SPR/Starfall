@@ -10,8 +10,8 @@ enum WidgetDock: String, CaseIterable {
 
     func rect(in frame: CGRect, expanded: Bool, active: Bool = false) -> CGRect {
         let margin: CGFloat = 12
-        let width = min(active ? 88 : (expanded ? 492 : 250), frame.width - 2 * margin)
-        let height: CGFloat = active ? 88 : 58
+        let width = min(active ? 64 : (expanded ? 492 : 250), frame.width - 2 * margin)
+        let height: CGFloat = active ? 64 : 58
         let x, y: CGFloat
         switch self {
         case .topLeft, .left, .bottomLeft: x = frame.minX + margin
@@ -28,6 +28,10 @@ enum WidgetDock: String, CaseIterable {
 }
 
 enum AnswerLayout {
+    static func shows(_ title: String) -> Bool {
+        title != "듣는 중" && title != "내 요청"
+    }
+
     static func rect(frame: CGRect, point: CGPoint?, widget: CGRect, size: CGSize) -> CGRect {
         let safe = frame.insetBy(dx: 8, dy: 8)
         func centered(_ x: CGFloat, _ y: CGFloat) -> CGRect {
@@ -145,56 +149,37 @@ final class VoiceWidget {
     }
     private var subtitles: AnyCancellable?
     private var lastAnswer: AppState.Caption?
-    private var transcriptExpiry: DispatchWorkItem?
-    private let transcript = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                                     backing: .buffered, defer: false)
     private var expiry: DispatchWorkItem?
     private let card = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                                backing: .buffered, defer: false)
 
     private func display(_ caption: AppState.Caption?) {
-        transcriptExpiry?.cancel()
-        guard let caption, !caption.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            transcript.orderOut(nil)
-            return
-        }
-        let input = caption.title == "듣는 중" || caption.title == "내 요청"
-        if !input {
-            expiry?.cancel()
-            transcript.orderOut(nil)
-            lastAnswer = caption
-        }
-        let point = input ? nil : caption.point.map { CGPoint(x: $0.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - $0.y) }
+        guard let caption, AnswerLayout.shows(caption.title) else { return }
+        let message = caption.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !message.isEmpty else { return }
+        expiry?.cancel()
+        lastAnswer = caption
+        let point = caption.point.map { CGPoint(x: $0.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - $0.y) }
         let screen = point.flatMap { p in NSScreen.screens.first { $0.frame.contains(p) } }
         guard let frame = (screen ?? panel.screen ?? NSScreen.main)?.visibleFrame else { return }
-        let width = min(input ? 440 : 570, frame.width - 32)
-        let view = NSHostingView(rootView: VStack(alignment: .leading, spacing: 5) {
-            Text(verbatim: sfText(caption.title)).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
-            Text(verbatim: caption.text).font(.system(size: 17, weight: .medium)).foregroundStyle(.primary)
-                .lineLimit(7).truncationMode(.head).fixedSize(horizontal: false, vertical: true)
-        }.padding(15).frame(width: width, alignment: .leading)
-         .modifier(CaptionGlass()).padding(8))
-        let h = view.fittingSize.height
-        let w = width + 16
-        if input {
-            let bar = panel.frame
-            let x = min(max(frame.minX + 8, bar.midX - w/2), frame.maxX - w - 8)
-            let y = bar.minY - h > frame.minY + 8 ? bar.minY - h : bar.maxY
-            transcript.contentView = view
-            transcript.setFrame(CGRect(x: x, y: y, width: w, height: h), display: true)
-            transcript.orderFrontRegardless()
-            let hide = DispatchWorkItem { [weak self] in self?.transcript.orderOut(nil) }
-            transcriptExpiry = hide
-            DispatchQueue.main.asyncAfter(deadline: .now() + 7, execute: hide)
-            return
-        }
+        let view = NSHostingView(rootView: HStack(spacing: 6) {
+            if caption.title == "오류" || caption.title == "작업 중단" {
+                Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
+            }
+            Text(verbatim: message).font(.system(size: 13, weight: .medium))
+                .multilineTextAlignment(.center).lineLimit(2).truncationMode(.tail)
+                .fixedSize(horizontal: false, vertical: true)
+        }.padding(.horizontal, 12).padding(.vertical, 6)
+         .frame(maxWidth: min(360, frame.width - 32))
+         .fixedSize(horizontal: true, vertical: true)
+         .modifier(CaptionGlass()).padding(4))
         card.contentView = view
-        card.setFrame(AnswerLayout.rect(frame: frame, point: point, widget: panel.frame,
-                                        size: CGSize(width: w, height: h)), display: true)
+        card.setFrame(AnswerLayout.rect(frame: frame, point: nil, widget: panel.frame,
+                                        size: view.fittingSize), display: true)
         card.orderFrontRegardless()
         let hide = DispatchWorkItem { [weak self] in self?.card.orderOut(nil) }
         expiry = hide
-        DispatchQueue.main.asyncAfter(deadline: .now() + min(18, 6 + Double(caption.text.count)/14), execute: hide)
+        DispatchQueue.main.asyncAfter(deadline: .now() + min(7, 3 + Double(message.count)/16), execute: hide)
     }
 
     init(_ state: AppState) {
@@ -258,13 +243,6 @@ final class VoiceWidget {
         let host = NSHostingView(rootView: bar)
         host.sizingOptions = []
         panel.contentView = host
-        transcript.backgroundColor = .clear
-        transcript.isOpaque = false
-        transcript.level = .floating
-        transcript.isReleasedWhenClosed = false
-        transcript.ignoresMouseEvents = true
-        transcript.sharingType = .none
-        transcript.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         card.backgroundColor = .clear
         card.isOpaque = false
         card.level = .floating
@@ -310,7 +288,7 @@ private struct ConversationBar: View {
             }
         }
         .animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .easeInOut(duration: 0.2), value: ui.icon)
-        .padding(.horizontal, ui.icon == "mic.fill" ? 8 : 0).frame(height: ui.icon == "mic.fill" ? 58 : 88)
+        .padding(.horizontal, ui.icon == "mic.fill" ? 8 : 0).frame(height: ui.icon == "mic.fill" ? 58 : 64)
     }
 
     private var composer: some View {
@@ -373,16 +351,16 @@ private struct NebulaControl: View {
         Button(action: { if canStop { stop() } }) {
             ZStack {
                 ListeningStar(model: model, thinking: !listening)
-                    .scaleEffect(1.85)
+                    .scaleEffect(1.28)
                     .shadow(color: .indigo.opacity(0.35), radius: 4)
                 if flag.hovering && canStop {
                     Image(systemName: "stop.fill").font(.system(size: 9, weight: .bold))
                         .foregroundStyle(.white).frame(width: 22, height: 22)
                         .background(.indigo.gradient, in: Circle())
                         .overlay(Circle().stroke(.white.opacity(0.65), lineWidth: 1))
-                        .offset(x: 23, y: 20)
+                        .offset(x: 18, y: 15)
                 }
-            }.frame(width: 88, height: 88).contentShape(Circle())
+            }.frame(width: 64, height: 64).contentShape(Circle())
         }.buttonStyle(.plain)
          .onHover { flag.hovering = $0 }
          .accessibilityLabel(title).help(canStop ? title + " · 클릭하여 중지" : title)
@@ -441,7 +419,7 @@ private struct BarGlass: ViewModifier {
 private struct CaptionGlass: ViewModifier {
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
-            content.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        } else { content.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22)) }
+            content.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+        } else { content.background(.thinMaterial, in: RoundedRectangle(cornerRadius: 15)) }
     }
 }
