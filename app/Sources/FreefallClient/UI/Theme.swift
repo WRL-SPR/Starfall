@@ -22,6 +22,10 @@ public enum Theme {
         public static let holdDeep = dynamic(0xD48A00, 0xE8A010)
         public static let cutaway = dynamic(0xE3365A, 0xFF5577)
         public static let landed = dynamic(0x1FA971, 0x38C98B)
+        // The status colours for small words: at least 4.5:1 on a window in both looks.
+        public static let holdText = dynamic(0x8A5A00, 0xFFBB2E)
+        public static let cutawayText = dynamic(0xC4234A, 0xFF5577)
+        public static let landedText = dynamic(0x13754D, 0x38C98B)
         public static let ink = dynamic(0x15171C, 0xF3F4F7)
         public static let ink2 = dynamic(0x5A606C, 0xA4A9B5)
         public static let ink3 = dynamic(0x8C919C, 0x6D7380)

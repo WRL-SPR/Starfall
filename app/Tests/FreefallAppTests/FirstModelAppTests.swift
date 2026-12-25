@@ -12,7 +12,7 @@ private func freshState(suite: String = "ai.freefall.app.first-model-tests") -> 
     store.removePersistentDomain(forName: suite)
     let s = AppState(store: store)
     s.keyIsSaved = { _ in false }
-    s.checkCodexSignIn = { done in done() }  // no `codex` process in tests
+    s.checkChatGPTSignIn = { done in done() }  // no `codex` process in tests
     s.listOllamaModels = { done in done([]) }  // no network in tests
     s.applyBrainSettings = {}
     return (s, store)
@@ -31,7 +31,7 @@ private func freshState(suite: String = "ai.freefall.app.first-model-tests") -> 
 
 @MainActor @Test func theSlowChecksUpgradeThePickBeforeTheFirstConnect() {
     let (s, _) = freshState()
-    s.checkCodexSignIn = { [unowned s] done in
+    s.checkChatGPTSignIn = { [unowned s] done in
         s.chatgptSignIn = .chatgpt
         done()
     }
@@ -60,7 +60,7 @@ private func freshState(suite: String = "ai.freefall.app.first-model-tests") -> 
     s.chooseModel("Anthropic")
     #expect(!s.providerPickedForMe)
     #expect(store.string(forKey: "provider") == "Anthropic")
-    s.checkCodexSignIn = { [unowned s] done in
+    s.checkChatGPTSignIn = { [unowned s] done in
         s.chatgptSignIn = .chatgpt
         done()
     }
@@ -148,7 +148,7 @@ private func freshState(suite: String = "ai.freefall.app.first-model-tests") -> 
 @MainActor private func nextLaunch(_ store: UserDefaults) -> AppState {
     let s = AppState(store: store)
     s.keyIsSaved = { _ in false }
-    s.checkCodexSignIn = { done in done() }
+    s.checkChatGPTSignIn = { done in done() }
     s.listOllamaModels = { done in done([]) }
     s.applyBrainSettings = {}
     return s

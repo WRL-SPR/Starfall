@@ -523,7 +523,11 @@ def _app_provider(cfg: Config, app: str, user_named: bool) -> None:
     default must not replace the model a config file names for that server.
     On another service the app's choice stays: the app told the user which
     company gets the screen, and that company must not change behind it.
-    Through OpenRouter or Vercel the service is the model's company."""
+    Through OpenRouter or Vercel the service is the model's company.
+    A file that names the service only (`chatgpt:`) names no model, so the
+    model picked in the app is used."""
+    if user_named and split_spec(cfg.provider)[1] in ("", "default") and _service(cfg.provider) == _service(app):
+        user_named = False
     if user_named and _service(cfg.provider) == _service(app):
         if cfg.provider != app:
             cfg.provider_note = f"planner {cfg.provider} from your config file or environment, not the app's {app}"

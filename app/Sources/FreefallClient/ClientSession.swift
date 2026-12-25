@@ -61,6 +61,8 @@ public struct SessionConfig {
     /// Push to talk's last speech path (OnDeviceSpeech.swift): nil = none
     /// (freefall-client). The app passes Apple's on-device recognizer.
     public var onDeviceSpeech: OnDeviceRecognizer?
+    /// Writes the words down while they are spoken (Settings > Voice > Apple); nil = the brain does it.
+    public var liveSpeech: LiveSpeech?
     /// The language Apple's on-device speech listens for.
     public var speechLocale: Locale = .current
     /// Install the listen-only takeover tap. Drive always installs it; only
@@ -95,6 +97,10 @@ public struct GuideMark: Equatable, Sendable {
 
 /// What the UI (or freefall-client) hears about. All callbacks run on the main queue.
 public struct SessionEvents {
+    /// The whole request, as it was recognized in the app (`liveSpeech`).
+    public var heard: (String) -> Void = { _ in }
+    /// The words so far while the user speaks (`liveSpeech`).
+    public var partial: (String) -> Void = { _ in }
     public var log: (String) -> Void = { _ in }
     public var connected: (SessionCreated) -> Void = { _ in }
     public var disconnected: (String) -> Void = { _ in }
@@ -421,7 +427,34 @@ public final class ClientSession {
     private var idleDeadline: Double?
     private var awaitingFrame: [() -> Void] = []
 
-    private func wakeCapture() {
+    /// The next frames show only the app a background Claude Code request
+    /// works in, and its clicks go there.
+    private func focusCapture(front: Bool) {
+        guard config.targetApp == nil, config.captureMode == .screen, !config.isPrivate else { return }
+        let app = executor.workingPID(front: front).flatMap(ProcessIdentity.of)
+        executor.focusPID = app?.pid
+        if let app {
+            // A browser stops drawing a page that other windows hide, so it
+            // comes to the front, once, unless the user is busy elsewhere.
+            let come = !front && broughtForward != app.pid
+            broughtForward = app.pid
+            if front { executor.beginSharing() }
+            axWork.async { [executor] in
+                SecureFieldMask.enableManualAccessibility(pid: app.pid)
+                if come { executor.showPage(app.pid) }
+            }
+        }
+        capturer?.focus(app)
+    }
+
+    private var broughtForward: pid_t?
+
+    private func wakeCapture(keepFocus: Bool = false) {
+        if !keepFocus {
+            broughtForward = nil
+            executor.focusPID = nil
+            capturer?.focus(nil)
+        }
         guard config.captureOnDemand, config.captureEnabled, brainVerified else { return }
         idleDeadline = BuddyModel.now + 12
         if !capturing { startCapture() }
@@ -434,6 +467,7 @@ public final class ClientSession {
         capturer?.stop()
         capturer = nil
         capturing = false
+        executor.focusPID = nil
         latest = nil
         idleDeadline = nil
         awaitingFrame.removeAll()
@@ -554,6 +588,7 @@ public final class ClientSession {
     public func sendAudio(_ chunk: Data, seq: UInt32) {
         guard mayTalk else { return }
         talk.keep(chunk)
+        config.liveSpeech?.feed(chunk)
         connection.send(media: MediaFrame(kind: .pcm16, ts: clock.now(), seq: seq, payload: chunk))
     }
 
@@ -621,6 +656,7 @@ public final class ClientSession {
     public func discardTalk() {
         talk.end()
         _ = talk.take()
+        config.liveSpeech?.cancel()
         send("input.audio.discard", [String: String]())
         restCapture()
     }
@@ -628,25 +664,41 @@ public final class ClientSession {
     public func beginTalk() {
         wakeCapture()
         talk.begin(keeping: config.onDeviceSpeech != nil)
+        config.liveSpeech?.begin(config.speechLocale) { [weak self] words in
+            DispatchQueue.main.async { self?.events.partial(words) }
+        }
     }
 
     /// Push to talk released. Carries the pointer at that moment, so a spoken
     /// "click" (an instant command) lands where the user points. Typed text
     /// carries none: the pointer is then on the popover, not on the app.
-    public func queueClaude(_ text: String, ticket: String) {
+    /// `model`: the Claude model the user picked, "" for the plan's own.
+    public func queueClaude(_ text: String, ticket: String, model: String = "") {
         resumeInput()
-        send("starfall.queue", ["text": text, "ticket": ticket])
+        send("starfall.queue", ["text": text, "ticket": ticket, "model": model])
     }
 
-    public func endAudio(claudeTicket: String? = nil) {
+    /// `named`: take the request only when it starts with Starfall's name.
+    public func endAudio(claudeTicket: String? = nil, named: Bool = false, model: String = "") {
         wakeCapture()
         talk.end()
-        if let claudeTicket {
-            send("starfall.audio", ["ticket": claudeTicket])
-            return
-        }
         let p = Displays.pointer
-        send(EventType.inputAudioEnd, ["pointer": ClientState.Point(x: Double(p.x).rounded(), y: Double(p.y).rounded())])
+        let end = { [weak self] (text: String?) in
+            if let text { self?.events.heard(text) }
+            if let claudeTicket {
+                struct Turn: Encodable { var ticket: String; var named: Bool; var model: String; var text: String? }
+                self?.send("starfall.audio", Turn(ticket: claudeTicket, named: named, model: model, text: text))
+                return
+            }
+            struct End: Encodable { var pointer: ClientState.Point; var named: Bool?; var text: String? }
+            self?.send(EventType.inputAudioEnd, End(pointer: .init(x: Double(p.x).rounded(), y: Double(p.y).rounded()),
+                                                    named: named ? true : nil, text: text))
+        }
+        guard let live = config.liveSpeech else { return end(nil) }
+        Task {
+            let text = await live.finish()
+            await MainActor.run { end(text) }
+        }
     }
 
     public func taskAction(_ type: String, id: String) { send(type, ["task_id": id]) }
@@ -710,18 +762,44 @@ public final class ClientSession {
         let target = config.targetApp ?? q.app
         let bound = config.isPrivate ? capturer?.bound : nil
         let mapping = latest
+        // "@X,Y" (frame pixels): the app a background click there goes to.
+        let point = config.targetApp == nil ? Self.queryPoint(q.app) : nil
+        let clicked: pid_t? = point != nil || q.app == Self.focusQuery || q.app == Self.menusQuery ? executor.focusPID ?? point.flatMap { at in
+            mapping.flatMap { m in
+                let g = m.toGlobal(at.x, at.y)
+                return Apps.pidAt(CGPoint(x: g.x, y: g.y), excluding: [getpid()])
+            }
+        } : nil
+        let byPID = point != nil || q.app == Self.focusQuery || q.app == Self.menusQuery
+        let menus = q.app == Self.menusQuery
         let t0 = Date()
         axWork.async { [weak self] in
-            let app = AXSearch.app(target: target, bound: bound)
-            let (name, els) = AXSearch.elements(of: app, mapping: mapping)
+            let app = byPID ? clicked.flatMap { NSRunningApplication(processIdentifier: $0) }
+                : AXSearch.app(target: target, bound: bound)
+            let (name, els) = menus ? AXSearch.menuShortcuts(of: app) : AXSearch.elements(of: app, mapping: mapping)
             let wins = AXSearch.windowRects(of: app, mapping: mapping)
+            let focused = byPID ? app.flatMap { AXNode.application(pid: $0.processIdentifier).focused }.map {
+                AXSearch.isSecure(role: $0.role, subrole: $0.subrole) ? "AXSecureTextField" : $0.role
+            } : nil
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.send(EventType.axResult, AXResult(queryID: q.query_id, app: name, elements: els, windows: wins,
-                                                          frame: mapping.map { [$0.shotW, $0.shotH] }))
+                                                          frame: mapping.map { [$0.shotW, $0.shotH] }, focused: focused))
                 self.events.axQuery(q, els.count, Date().timeIntervalSince(t0) * 1000)
             }
         }
+    }
+
+    /// The app the frames show for a background Claude Code request.
+    static let focusQuery = "@focus"
+    /// The keyboard shortcuts in that app's menus.
+    static let menusQuery = "@menus"
+
+    static func queryPoint(_ app: String?) -> CGPoint? {
+        guard let app, app.hasPrefix("@") else { return nil }
+        let n = app.dropFirst().split(separator: ",", omittingEmptySubsequences: false).map { Double($0) }
+        guard n.count == 2, let x = n[0], let y = n[1], x.isFinite, y.isFinite else { return nil }
+        return CGPoint(x: x, y: y)
     }
 
     var blankTimer: Timer?
@@ -810,6 +888,10 @@ public final class ClientSession {
         if config.targetApp == nil {
             guard activeUserTask != nil, config.mode == .background, config.captureMode == .screen,
                   !config.isPrivate, config.ownerToken != nil, brainVerified, AXPermission.trusted else { return }
+            if let pid = executor.focusPID {  // the frames show this app alone
+                readFocused(pid, seq: seq, mapping: mapping)
+                return
+            }
             if let path = pendingPath, let pid = executor.lastPID, executor.launchingPath == nil,
                NSRunningApplication(processIdentifier: pid)?.bundleURL?.path == path {
                 openedApp = ProcessIdentity.of(pid)
@@ -857,6 +939,29 @@ public final class ClientSession {
                     self.pendingElements = nil
                     self.refreshElements(seq: next.seq, mapping: next.mapping)
                 }
+            }
+        }
+    }
+
+    /// The controls of the app the frames are focused on (`focusCapture`).
+    private func readFocused(_ pid: pid_t, seq: UInt32, mapping: Mapping) {
+        if readingElements {
+            pendingElements = (seq, mapping)
+            return
+        }
+        readingElements = true
+        let task = activeUserTask
+        axWork.async { [weak self] in
+            let (entries, truncated) = ElementReader.table(of: NSRunningApplication(processIdentifier: pid), mapping: mapping)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.readingElements = false
+                let next = self.pendingElements
+                self.pendingElements = nil
+                if !self.stopped, self.executor.focusPID == pid, self.activeUserTask == task, self.framesHeld == nil {
+                    self.publishTable(seq: seq, mapping: mapping, entries: entries, truncated: truncated)
+                }
+                if let next { self.refreshElements(seq: next.seq, mapping: next.mapping) }
             }
         }
     }
@@ -1035,7 +1140,10 @@ public final class ClientSession {
             }
         case "starfall.frame.request":
             guard !stopped, !takeoverPending, config.mode == .background else { return }
-            wakeCapture()
+            struct Request: Decodable { var app: String? }
+            let app = try? env.payload(Request.self).app
+            wakeCapture(keepFocus: app != nil)
+            if let app { focusCapture(front: app == "front") }
         case EventType.labelUpdated:
             if let l = try? env.payload(LabelUpdated.self) {
                 // The first response can take seconds. A confirmation
@@ -1175,7 +1283,7 @@ public final class ClientSession {
     }
 
     /// A confirmation with no command of its own comes from Claude Code's
-    /// widget request (brain: Session.approve_widget). The user is not watching
+    /// widget request (brain: WireGate.ask). The user is not watching
     /// a running task then, so it waits as long as the brain does: the few
     /// seconds from Settings would decline it before it is read.
     func confirm(_ r: ConfirmRequest) {
@@ -1556,6 +1664,16 @@ public final class ClientSession {
         halt(nack: .escape)
         restCapture()
         overlay?.model.set(state: .idle)
+    }
+
+    /// Ends the work under way for a new request in the same conversation:
+    /// `userStop` without closing the conversation or the session's input.
+    public func interruptWork() {
+        let end = endConversation
+        endConversation = nil
+        halt(nack: .escape)
+        endConversation = end
+        restCapture()
     }
 
     /// Cancel pending work, release held input, tell the brain.

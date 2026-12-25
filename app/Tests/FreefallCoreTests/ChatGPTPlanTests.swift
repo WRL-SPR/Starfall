@@ -85,6 +85,11 @@ import Testing
         #expect(!path.contains("/evil") && !path.contains("/h/.bun/bin"))
     }
 
+    @Test func theMenuGetsOnlyWellFormedModels() {
+        #expect(ChatGPTPlan.models(in: "gpt-6.1-terra\tGPT-6.1 Terra\nerror: x\nbad id\tX\ngpt-6-sol\tGPT-6-Sol\n")
+            == [.init(id: "gpt-6.1-terra", name: "GPT-6.1 Terra"), .init(id: "gpt-6-sol", name: "GPT-6-Sol")])
+    }
+
     @Test func loginStatusBecomesACategory() {
         #expect(ChatGPTPlan.classify(exitCode: 0, output: "Logged in using ChatGPT\n") == .chatgpt)
         #expect(ChatGPTPlan.classify(exitCode: 0, output: "Logged in using an API key - sk-***1") == .apiKey)
@@ -94,6 +99,8 @@ import Testing
         for s in [ChatGPTPlan.SignIn.unchecked, .missing, .chatgpt, .apiKey, .signedOut, .unknown] {
             #expect(!s.summary.isEmpty && !s.summary.contains("sk-"))
         }
-        #expect(ChatGPTPlan.explainer.contains("never reads your Codex sign-in"))
+        #expect(ChatGPTPlan.explainer.contains("on this Mac only"))
+        #expect(ChatGPTPlan.account(in: "Logged in using ChatGPT\na@example.com\n") == "a@example.com")
+        #expect(ChatGPTPlan.account(in: "Not logged in\n") == nil && ChatGPTPlan.account(in: "Logged in using ChatGPT") == nil)
     }
 }

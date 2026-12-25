@@ -18,9 +18,14 @@ import Testing
 }
 
 @Test func heroTextAndControlsStandOut() {
-    // The welcome's words sit on the sky; every stop of it passes AA.
-    for stop in OB.skyLight { #expect(OB.contrast(OB.heroInkHex.light, stop) >= 4.5) }
-    for stop in OB.skyDark { #expect(OB.contrast(OB.heroInkHex.dark, stop) >= 4.5) }
+    // The quiet step names on the blue field, the faintest text of the window.
+    func mix(_ bg: UInt32) -> UInt32 {
+        [16, 8, 0].reduce(UInt32(0)) { out, shift in
+            let b = Double((bg >> UInt32(shift)) & 0xFF)
+            return out | UInt32(b + (255 - b) * OB.fieldQuiet) << UInt32(shift)
+        }
+    }
+    for field in [OB.fieldHex.light, OB.fieldHex.dark] { #expect(OB.contrast(mix(field), field) >= 4.5) }
     // Buttons and selected borders against the page: 3:1 for non-text (WCAG 1.4.11).
     #expect(OB.contrast(OB.actionHex.light, OB.surfaceHex.light) >= 3)
     #expect(OB.contrast(OB.actionHex.dark, OB.surfaceHex.dark) >= 3)
@@ -47,6 +52,7 @@ func onboardingState() -> AppState {
     s.chatgptSignIn = .chatgpt  // no `codex` process in tests
     s.agentAccounts = [.codex: .signedIn, .claude: .missing, .antigravity: .missing]  // no CLI runs in tests
     s.speechModel = ""
+    s.claudeWidget = false
     s.provider = "OpenAI"
     s.model = "gpt-6-luna"
     s.captureMode = .screen
@@ -58,7 +64,7 @@ func onboardingState() -> AppState {
 /// Renders one screen and returns what it gave VoiceOver. Yields the main
 /// actor first, so tests in other suites waiting on the main queue keep running.
 @MainActor
-func spoken(_ step: OnboardingStep, _ state: AppState) async -> [OBAccessibilityLog.Entry] {
+func spoken(_ step: OnboardingStep, _ state: AppState, manualOpen: Bool? = nil) async -> [OBAccessibilityLog.Entry] {
     try? await Task.sleep(nanoseconds: 2_000_000)
     _ = NSApplication.shared
     OBAccessibilityLog.entries = []
@@ -67,7 +73,7 @@ func spoken(_ step: OnboardingStep, _ state: AppState) async -> [OBAccessibility
     var install = SpeechInstall()  // no brain is asked in tests
     for m in LocalSpeechModel.all { install.status(line: "\(m.id) missing") }
     let r = ImageRenderer(content: OnboardingView(state: state, flow: .walked(to: step), previewGrants: [true, false, false],
-                                                  speechPreview: install)
+                                                  speechPreview: install, manualOpen: manualOpen)
         .environment(\.onboardingStatic, true))
     r.scale = 0.25  // only the view bodies matter here, not the pixels
     let image = r.cgImage
@@ -77,17 +83,17 @@ func spoken(_ step: OnboardingStep, _ state: AppState) async -> [OBAccessibility
 
 /// What each screen must give VoiceOver, controls and text.
 let expectedLabels: [OnboardingStep: [String]] = [
-    .agent: ["Step 1 of 3: Agent", "Pick your agent", "See it work first: try scroll down", "Signed in on this Mac", "Use ChatGPT", "Check again",
-             "Configure manually", "Just looking? Use the Demo model", "Skip", "Continue"],
-    .share: ["Step 1 of 3: Agent, what is sent", "What is sent, and to whom", "Freefall sends your screen",
-             "Share: Whole screen", "Share: Private mode: one app", "Back", "I understand"],
-    .permissions: ["Step 2 of 3: Permissions", "Let Starfall see, hear and act", "\(ControlPermission.name()): ", "Screen Recording: ",
+    .agent: ["Step 1 of 5: Assistant", "Choose the AI Starfall uses", "ChatGPT: Use", "Claude: Set it up",
+             "Local model (Ollama): Set it up", "Other ways", "Skip", "Continue"],
+    .share: ["Step 2 of 5: What is sent", "What is sent, and to whom", "Starfall sends your screen",
+             "Share: Whole screen", "Share: Private mode: one app", "Back", "Agree and continue"],
+    .permissions: ["Step 3 of 5: Permissions", "Starfall needs three permissions", "\(ControlPermission.name()): ", "Screen Recording: ",
                    "Microphone: ", "Back", "Continue"],
-    .voice: ["Step 3 of 3: Voice", "Talk to it", "to talk, in any app", "Speech to text", "Download Parakeet v3",
+    .voice: ["Step 4 of 5: Voice", "Talking to Starfall", "to talk, press it again to stop", "Speech to text", "Download Parakeet v3",
              "Cloud speech to text", "Also speak replies", "Reply voice: On this Mac", "Reply voice: OpenAI",
              "Play a test reply", "Skip", "Continue"],
-    .practice: ["Practice, optional", "Try it safely", "Show me", "Practice: ", "on your screen", "Mode: Background",
-                "Mode: Guide", "Press Escape twice to stop everything", "asks first", "to open Starfall from any app",
+    .practice: ["Step 5 of 5: Practice", "Setup is done", "Show me", "Practice: ", "on your screen", "Mode: Acts for you",
+                "Mode: Points, you click", "Press Escape twice to stop everything", "asks first", "opens Starfall from any app",
                 "Open Starfall at login", "Remember my recent tasks", "Back", "Done"],
 ]
 
@@ -126,21 +132,18 @@ let expectedLabels: [OnboardingStep: [String]] = [
 }
 
 @MainActor
-@Test func theAgentPageOffersSignedInAccountsBeforeManualSetup() async {
+@Test func theFirstPageOffersPlansFirstAndSetsUpWhatIsMissing() async {
     let state = onboardingState()
     var labels = await spoken(.agent, state).map(\.label)
-    #expect(labels.contains("Use ChatGPT") && labels.contains("Configure manually"))
-    // Folded while an account is signed in and no key is saved: no key field yet.
-    #expect(!labels.contains("OpenAI API key"))
-    // Nothing signed in: the manual setup is open, with the checked key field.
-    state.agentAccounts = [.codex: .signedOut, .claude: .missing, .antigravity: .timedOut]
+    #expect(labels.contains("ChatGPT: Use") && labels.contains("Other ways"))
+    #expect(!labels.contains("OpenAI API key"), "folded while no key is in use")
+    // A Claude plan is used through Claude Code, with no key.
+    state.agentAccounts[.claude] = .signedIn
     labels = await spoken(.agent, state).map(\.label)
-    #expect(!labels.contains("Use ChatGPT"))
-    #expect(labels.contains("No signed-in agent found on this Mac. Set one up below."))
-    #expect(labels.contains("OpenAI API key") && labels.contains("Check and save key"))
-    // A Claude sign-in leads to an Anthropic key, never to the Claude plan.
-    state.agentAccounts = [.codex: .missing, .claude: .signedIn, .antigravity: .missing]
+    #expect(labels.contains("Claude: Use"))
+    ModelSettings.use(.claude, state)
+    defer { state.claudeWidget = false }
     labels = await spoken(.agent, state).map(\.label)
-    #expect(labels.contains("Add Anthropic key"))
-    #expect(!labels.contains { $0.hasPrefix("Use Claude") })
+    #expect(labels.contains("Claude: In use") && labels.contains("ChatGPT: Use"))
+    #expect(state.disclosureText.contains("Anthropic"), "who gets the screen is named before the user agrees")
 }

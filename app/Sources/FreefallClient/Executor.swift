@@ -69,6 +69,19 @@ public final class Executor {
     let ownPID = ProcessInfo.processInfo.processIdentifier
     /// Where the last pid-targeted command went (keyboard follows the last click).
     public private(set) var lastPID: pid_t?
+    /// The one app the frames show (a background Claude Code request): clicks
+    /// go to it, also where another app's window covers it.
+    var focusPID: pid_t?
+
+    /// The app such a request works in: the one it last used, or the one in
+    /// front when it has used none.
+    func workingPID(front: Bool) -> pid_t? {
+        if !front {
+            if let path = launchingPath, let pid = runningPID(path) { return pid }
+            if let pid = lastPID, NSRunningApplication(processIdentifier: pid)?.isTerminated == false { return pid }
+        }
+        return Apps.frontmost.map(\.processIdentifier).flatMap { $0 == ownPID ? nil : $0 }
+    }
     /// Background mode tries AX before events. Off = always CGEventPostToPid.
     public var preferAX = true
     /// OS events actually posted (not planned), for proofs and tests.
@@ -232,6 +245,7 @@ public final class Executor {
         if let name = targetApp {
             return Apps.find(name)?.processIdentifier
         }
+        if point != nil, let focusPID { return focusPID }
         if let p = point, let pid = Apps.pidAt(p, excluding: [ownPID]) { return pid }
         if let path = launchingPath {
             // A Background `open` of an app still launching: its keys wait for
@@ -315,7 +329,7 @@ public final class Executor {
                 guard let stack = windowStack() else {
                     return ExecOutcome(ok: false, error: "no_target_app", via: "none", planned: planned, cursor: cursor)
                 }
-                if let off = CaptureSource.offTarget(planned, stack: stack, pointer: pointerLocation()) {
+                if let off = offTarget(planned, stack: stack, pid: targetApp.flatMap { Apps.find($0)?.processIdentifier }, pointer: pointerLocation()) {
                     let msg = Self.offTarget(app: targetApp ?? "the target app", blocker: off.blocker)
                     var out = ExecOutcome(ok: false, error: msg.error, via: "none", planned: planned, cursor: cursor)
                     out.localNote = msg.localNote
@@ -442,6 +456,27 @@ public final class Executor {
             return replaceSelection(selection, text: text, pid: pid, requested: nil, planned: planned)
         }
         let app = AXNode.application(pid: pid)
+        let web = focusPID == pid && drawsWebPages(pid)
+        if web {
+            switch cmd {
+            case .click, .double, .drag, .scroll:
+                // The page's own control, pressed by name, needs neither the
+                // front nor the pointer: the user keeps working elsewhere.
+                if case .click(_, _, .left, 1) = cmd, preferAX, let p = cursor, let out = pressOnPage(app, p, planned) { return out }
+                return realInput(planned, pid: pid, cursor: cursor)
+            case .type(let text):
+                if preferAX, frontmostPID() != pid, let out = typeOnPage(app, text, planned) { return out }
+            default: break
+            }
+        }
+        // A page takes keys only while its app is in front; the user's app
+        // gets the front back when they are sent.
+        var giveBack: () -> Void = {}
+        defer { giveBack() }
+        if web, Self.sendsKeys(cmd) {
+            guard let back = borrowFront(pid) else { return fail(Self.notInFront) }
+            giveBack = back
+        }
 
         // AX first.
         switch preferAX ? cmd : .wait(ms: 0) {
@@ -461,10 +496,23 @@ public final class Executor {
                     return requested.map { CFEqual($0.element, focused.element) } ?? true
                 }
             }
-        case .press(let keys) where keys.count == 1:
+        case .press(let keys) where keys.count == 1 && !web:  // pages listen for the key itself
             if let out = axPress(keys[0], app: app, planned: planned) { return out }
         default:
             break
+        }
+
+        // An app without a named control under the point: a request that shows
+        // this app clicks it for real too, when nothing covers the point.
+        if focusPID == pid, cursor != nil {
+            switch cmd {
+            case .click, .double, .drag, .scroll:
+                let out = realInput(planned, pid: pid, cursor: cursor)
+                // Under another window: said as it is. Events to the process
+                // would do nothing there and still be reported as a click.
+                if out.ok || out.error?.hasPrefix("off_target_window") == true { return out }
+            default: break
+            }
         }
 
         // Fallback: events to the process; the real pointer stays put.
@@ -479,6 +527,240 @@ public final class Executor {
         var observed: [String: String] = ["pid": String(pid)]
         if let f = app.focused { observed.merge(f.summary.mapValues { $0 }, uniquingKeysWith: { a, _ in a }) }
         return ExecOutcome(ok: true, via: planned.isEmpty ? "noop" : "pid-events", postedAt: t, observed: observed, planned: planned, cursor: cursor)
+    }
+
+    static let notInFront = "target_not_front: the app did not come to the front, so nothing was sent"
+
+    /// Browsers and apps built on them. They drop, without any error, clicks
+    /// posted to their process while another app is in front, so a request
+    /// that works in one uses the real pointer. Replaceable in tests.
+    public lazy var drawsWebPages: (pid_t) -> Bool = { SecureFieldMask.drawsWebPages(pid: $0) }
+
+    /// Asks an app to come to the front. Replaceable in tests.
+    public var activate: (pid_t) -> Void = { pid in
+        _ = AXNode.application(pid: pid).set(kAXFrontmostAttribute, kCFBooleanTrue)
+        NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+    }
+
+    /// Lines whose keys go to the focused control.
+    static func sendsKeys(_ cmd: Command) -> Bool {
+        switch cmd {
+        case .type, .press, .hold: return true
+        default: return false
+        }
+    }
+
+    func comeForward(_ pid: pid_t) -> Bool {
+        if frontmostPID() == pid { return true }
+        activate(pid)
+        return waitFrontmost(pid)
+    }
+
+    // MARK: sharing the front with the user
+
+    /// Seconds since the user last pressed a key (Background posts its own
+    /// keys to the app's process, so they do not count), and whether a mouse
+    /// button is down. Replaceable in tests.
+    public var sinceUserKey: () -> Double = { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown) }
+    public var userDragging: () -> Bool = { CGEventSource.buttonState(.hidSystemState, button: .left) }
+    /// How long a borrowed front waits for the app to take what was sent.
+    public var settleBeforeGivingBack: useconds_t = 120_000
+    private var requestBegan = Date()
+    private var leftInFront: pid_t?
+    private var userElsewhere = false
+
+    /// A new request: nothing is known yet about what the user does meanwhile.
+    func beginSharing() {
+        (requestBegan, leftInFront, userElsewhere) = (Date(), nil, false)
+    }
+
+    /// The user types, or went back to another app, while the request runs.
+    var userIsWorking: Bool {
+        if let left = leftInFront, frontmostPID() != left { userElsewhere = true }
+        if sinceUserKey() + 0.5 < Date().timeIntervalSince(requestBegan) { userElsewhere = true }
+        return userElsewhere
+    }
+
+    /// Any part of the app's windows is on screen, so its pages are drawn.
+    /// Replaceable in tests.
+    public lazy var showsWindow: (pid_t) -> Bool = { [unowned self] pid in
+        Self.visibleShare(self.withoutGlass(self.windowsInFront(pid), pid: pid)) > 0.12
+    }
+
+    static func largestTarget(_ stack: [StackedWindow]) -> Int? {
+        stack.indices.filter { stack[$0].isTarget && stack[$0].w > 200 && stack[$0].h > 150 }
+            .max { stack[$0].w * stack[$0].h < stack[$1].w * stack[$1].h }
+    }
+
+    /// How much of the target's largest window no other window covers.
+    static func visibleShare(_ stack: [StackedWindow]) -> Double {
+        guard let i = largestTarget(stack) else { return 0 }
+        let window = stack[i], above = stack[..<i].filter { !$0.isTarget }
+        var seen = 0
+        for x in 0..<12 {
+            for y in 0..<12 {
+                let px = window.x + (Double(x) + 0.5) / 12 * window.w, py = window.y + (Double(y) + 0.5) / 12 * window.h
+                if !above.contains(where: { $0.contains(px, py) }) { seen += 1 }
+            }
+        }
+        return Double(seen) / 144
+    }
+
+    /// Brings the app forward for one input, between two of the user's own
+    /// strokes. The result gives the front back to the app they were in; nil
+    /// when the app did not come. A page no window part of which would show
+    /// stops drawing, so it stays in front while the user does nothing else.
+    func borrowFront(_ pid: pid_t) -> (() -> Void)? {
+        let user = frontmostPID()
+        if user == pid { return {} }
+        let working = userIsWorking, shown = showsWindow(pid)
+        let limit = Date().addingTimeInterval(2)
+        while (sinceUserKey() < 0.4 && working) || userDragging(), Date() < limit { usleep(20_000) }
+        guard comeForward(pid) else { return nil }
+        guard let user, user != ownPID, shown || working else {
+            leftInFront = pid
+            return {}
+        }
+        return { [self] in
+            usleep(settleBeforeGivingBack)
+            if frontmostPID() == pid { activate(user) }  // else the user already went on
+        }
+    }
+
+    /// Brings a browser forward at the start of a request, only when its page
+    /// is out of sight and the user is not working elsewhere.
+    func showPage(_ pid: pid_t) {
+        guard frontmostPID() != pid, drawsWebPages(pid), !userIsWorking, !showsWindow(pid) else { return }
+        activate(pid)
+        if waitFrontmost(pid) { leftInFront = pid }
+    }
+
+    private var pressedOnPage: (node: AXNode, at: Date)?
+
+    /// Presses the link, button or field of a page at a point through
+    /// Accessibility. The same control asked for again soon after gets a real
+    /// click instead: the page may listen only for that.
+    func pressOnPage(_ app: AXNode, _ p: CGPoint, _ planned: [OSEvent]) -> ExecOutcome? {
+        guard let hit = pageHit(app, p) else { return nil }
+        if let last = pressedOnPage, CFEqual(last.node.element, hit.element), Date().timeIntervalSince(last.at) < 20 {
+            pressedOnPage = nil
+            return nil
+        }
+        guard let out = axClick(hit, planned: planned, cursor: p) else { return nil }
+        if out.via == "ax-focus", out.observed["focused"] != "true" { return nil }
+        pressedOnPage = (hit, Date())
+        return out
+    }
+
+    /// What a page holds at a point. Replaceable in tests.
+    lazy var pageHit: (AXNode, CGPoint) -> AXNode? = { $0.elementOrDeepest(at: $1) }
+
+    /// Types into a plain field of a page without the front. Rich editors keep
+    /// their own copy of the text and get real keys.
+    func typeOnPage(_ app: AXNode, _ text: String, _ planned: [OSEvent]) -> ExecOutcome? {
+        guard let node = [app.focused, lastFocused].compactMap({ $0 }).first(where: { $0.isText && $0.pid == app.pid }),
+              node.role != "AXTextArea", !text.contains("\n") else { return nil }
+        return axType(text, field: AXTextField(node), planned: planned)
+    }
+
+    /// Puts the app's window at a point above its others. Replaceable in tests.
+    lazy var raiseWindow: (pid_t, CGPoint) -> Void = { pid, p in
+        _ = AXNode.application(pid: pid).element(at: p)?.node(kAXWindowAttribute)?.perform(kAXRaiseAction)
+    }
+
+    /// The windows over a point for `realInput`. Replaceable in tests.
+    public lazy var windowsInFront: (pid_t) -> [StackedWindow] = { [unowned self] pid in
+        let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        // Starfall's own panels step aside for the click (`OwnPanels`).
+        let others = info.filter { ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value != self.ownPID }
+        return Self.clickStack(others, target: pid, own: self.ownPID, ownClickThrough: [], ownTakingClicks: OwnWindows.snapshot().takingClicks)
+    }
+
+    /// The app whose window takes a click at a point (Quartz), as the window
+    /// server decides it. The window list cannot tell: Notification Center
+    /// keeps a clear window over the whole screen that every click goes
+    /// through. Starfall's own panels are looked through. Replaceable in tests.
+    public lazy var clickOwner: (CGPoint) -> pid_t? = { [unowned self] p in
+        let at = NSPoint(x: p.x, y: CGDisplayBounds(CGMainDisplayID()).height - p.y)
+        var below = 0
+        for _ in 0..<8 {
+            below = NSWindow.windowNumber(at: at, belowWindowWithWindowNumber: below)
+            guard below > 0, let row = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(below)) as? [[String: Any]])?.first,
+                  let owner = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value else { return nil }
+            if owner != self.ownPID { return owner }
+        }
+        return nil
+    }
+
+    /// `CaptureSource.offTarget`, but a window that lets clicks through to the
+    /// target at that point does not block it.
+    func offTarget(_ planned: [OSEvent], stack: [StackedWindow], pid: pid_t?, pointer: (x: Double, y: Double))
+        -> (point: (x: Double, y: Double), blocker: StackedWindow?)?
+    {
+        var stack = stack
+        while let off = CaptureSource.offTarget(planned, stack: stack, pointer: pointer) {
+            guard let blocker = off.blocker, let pid, clickOwner(CGPoint(x: off.point.x, y: off.point.y)) == pid,
+                  let i = stack.firstIndex(of: blocker) else { return off }
+            stack.remove(at: i)
+        }
+        return nil
+    }
+
+    /// The stack without windows that let clicks through to the target.
+    func withoutGlass(_ stack: [StackedWindow], pid: pid_t) -> [StackedWindow] {
+        guard let i = Self.largestTarget(stack) else { return stack }
+        let window = stack[i]
+        var above = Array(stack[..<i])
+        for x in 1...3 {
+            for y in 1...3 {
+                let px = window.x + Double(x) / 4 * window.w, py = window.y + Double(y) / 4 * window.h
+                if above.contains(where: { !$0.isTarget && $0.contains(px, py) }), clickOwner(CGPoint(x: px, y: py)) == pid {
+                    above.removeAll { !$0.isTarget && $0.contains(px, py) }
+                }
+            }
+        }
+        return above + stack[i...]
+    }
+
+    /// A click, drag or scroll with the real pointer, as the user's own hand
+    /// does it: the app comes to the front, the point must be on its window,
+    /// and the pointer goes back to where the user had it.
+    func realInput(_ planned: [OSEvent], pid: pid_t, cursor: CGPoint?) -> ExecOutcome {
+        func fail(_ why: String) -> ExecOutcome { ExecOutcome(ok: false, error: why, via: "none", planned: planned, cursor: cursor) }
+        // A wheel scrolls the window under the pointer, in front or not.
+        let user = pointerLocation()
+        let wheel = !planned.contains { $0.kind == .mouseDown }
+        var giveBack: () -> Void = {}
+        defer { giveBack() }
+        if !wheel || offTarget(planned, stack: windowsInFront(pid), pid: pid, pointer: user) != nil {
+            guard let back = borrowFront(pid) else { return fail(Self.notInFront) }
+            giveBack = back
+            // Another window of the same app can still cover this one.
+            if let p = cursor { raiseWindow(pid, p) }
+        }
+        // Its windows can follow the app to the front a moment later.
+        let deadline = Date().addingTimeInterval(frontmostWait)
+        while let off = offTarget(planned, stack: windowsInFront(pid), pid: pid, pointer: user) {
+            guard Date() < deadline else {
+                let why = Self.offTarget(app: "the app", blocker: off.blocker)
+                var out = fail(why.error)
+                out.localNote = why.localNote
+                return out
+            }
+            usleep(20_000)
+        }
+        let restore = OwnPanels.stepAside(planned.compactMap { e in e.x.flatMap { x in e.y.map { CGPoint(x: x, y: $0) } } })
+        defer { restore() }
+        let t = clock.now()
+        do {
+            try postAll(planned, to: .system)
+            if held.button == nil { try? poster.post(OSEvent(.mouseMove, x: user.x, y: user.y), to: .system) }
+        } catch let refused as RefusedKeys {
+            return fail(refused.message)
+        } catch {
+            return fail("\(error)")
+        }
+        return ExecOutcome(ok: true, via: "hid-events", postedAt: t, observed: ["pid": String(pid)], planned: planned, cursor: cursor)
     }
 
     /// Press a button-like element, or focus a text element.
@@ -751,6 +1033,11 @@ public final class Executor {
 
     /// Set by the session. Missing capture identity must never select a default browser.
     public var targetBrowser: () -> URL? = { nil }
+    /// Whether an app says it opens web links. Replaceable in tests.
+    public var opensLinks: (URL, URL) -> Bool = { app, link in
+        let id = Bundle(url: app)?.bundleIdentifier
+        return id != nil && NSWorkspace.shared.urlsForApplications(toOpen: link).contains { Bundle(url: $0)?.bundleIdentifier == id }
+    }
     public var defaultHandler: (URL) -> URL? = { NSWorkspace.shared.urlForApplication(toOpen: $0) }
 
     /// With a target app, `open` may only bring that app forward.
@@ -772,7 +1059,17 @@ public final class Executor {
         if mode == .guide { return fail(Self.guideRefusal) }
         let target: OpenTarget
         do {
-            if let url = try OpenTarget.linkURL(name) {
+            if let named = OpenTarget.linkInApp(name) {
+                guard targetApp == nil else { return fail("off_target_app") }
+                guard let url = try OpenTarget.linkURL(named.link) else { return fail("open_invalid_url") }
+                guard case .app(let path)? = resolveOpen(named.app) else { return fail("open_not_found") }
+                let app = URL(fileURLWithPath: path)
+                guard opensLinks(app, url) else { return fail("open_not_a_browser") }
+                target = .link(url: url, browser: app)
+            } else if let page = OpenTarget.settingsPage(name) {
+                guard targetApp == nil else { return fail("off_target_app") }
+                target = .link(url: page, browser: nil)
+            } else if let url = try OpenTarget.linkURL(name) {
                 var browser: URL?
                 if targetApp != nil {
                     guard url.scheme?.lowercased() != "mailto", let app = targetBrowser() else {
@@ -828,7 +1125,9 @@ public final class Executor {
                 }
             case .link(let url, let browser):
                 // A following key must not go to the app used before the link.
-                lastPID = (browser ?? defaultHandler(url)).flatMap { runningPID($0.path) }
+                let handler = browser ?? defaultHandler(url)
+                lastPID = handler.flatMap { runningPID($0.path) }
+                if lastPID == nil { launchingPath = handler?.path }  // its keys wait for it, as above
             case .folder: break
             }
         }
@@ -871,7 +1170,13 @@ public final class Executor {
     /// The running process for an app bundle path. Replaceable in tests.
     public var runningPID: (String) -> pid_t? = { path in
         let url = URL(fileURLWithPath: path).standardizedFileURL
-        return NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL == url }?.processIdentifier
+        let apps = NSWorkspace.shared.runningApplications
+        if let app = apps.first(where: { $0.bundleURL?.standardizedFileURL == url }) { return app.processIdentifier }
+        // /Applications/Safari.app is a link to a system volume, and Safari
+        // runs from there: the same app under another path.
+        guard (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true,
+              let id = Bundle(url: url)?.bundleIdentifier else { return nil }
+        return apps.first { $0.bundleIdentifier == id }?.processIdentifier
     }
 
     /// The app a Background `open` launched that was not in the running list

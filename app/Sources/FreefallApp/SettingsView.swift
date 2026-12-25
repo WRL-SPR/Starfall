@@ -84,10 +84,10 @@ struct SettingsView: View {
                     HStack {
                         Text(sfText("Speed")).accessibilityHidden(true)
                         Spacer()
-                        Text(sfText("Careful")).font(T.caption).foregroundStyle(P.ink3)
-                        Slider(value: $state.speed, in: 0...1, step: 0.5).frame(width: 150)
+                        Text(sfText("Careful")).font(T.caption).foregroundStyle(P.ink2)
+                        Slider(value: $state.speed, in: 0...1, step: 0.5).labelsHidden().frame(width: 150)
                             .accessibilityLabel(sfText("Speed"))
-                        Text(sfText("Fast")).font(T.caption).foregroundStyle(P.ink3)
+                        Text(sfText("Fast")).font(T.caption).foregroundStyle(P.ink2)
                     }
                     Text(sfText("Careful waits for the screen to settle after every step.")).font(T.callout).foregroundStyle(P.ink2)
                 }
@@ -98,6 +98,12 @@ struct SettingsView: View {
                     }
                 }
                 Toggle(sfText("Show Starfall pointer at action location"), isOn: $state.showBuddy)
+                Picker(sfText("Pointer speed"), selection: $state.cursorSpeed) {
+                    Text(sfText("Slow")).tag(Theme.Buddy.Speed.slow)
+                    Text(sfText("Normal")).tag(Theme.Buddy.Speed.normal)
+                    Text(sfText("Fast")).tag(Theme.Buddy.Speed.fast)
+                }
+                .pickerStyle(.segmented)
             }
             Section(header: FormHeader(sfText("Drawing on screen"))) {
                 Toggle(isOn: $state.drawingOn) {
@@ -110,94 +116,78 @@ struct SettingsView: View {
                 Toggle(isOn: $state.drawingsVisible) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(sfText("Let the model see its drawings"))
-                        Text(sfText("On: the drawings are in the screenshots, so the model can check where it drew. Private mode never includes them."))
+                        Text(sfText("Screenshots then include the drawings, so the model can check where it drew. Private mode never includes them."))
                             .font(T.callout).foregroundStyle(P.ink2)
                     }
                 }
-                Picker(sfText("Pointer speed"), selection: $state.cursorSpeed) {
-                    Text(sfText("Slow")).tag(Theme.Buddy.Speed.slow)
-                    Text(sfText("Normal")).tag(Theme.Buddy.Speed.normal)
-                    Text(sfText("Fast")).tag(Theme.Buddy.Speed.fast)
-                }
-                .pickerStyle(.segmented)
             }
             startupSection
-            safetySection
-            brainSection
-            Section(header: FormHeader(sfText("Setup"))) {
-                LabeledContent(sfText("Onboarding")) {
-                    Button(sfText("Run onboarding again")) { state.runOnboarding() }
-                        .accessibilityHint(sfText("Opens the first-run setup from the start. Your settings and consent stay."))
-                }
+        }
+    }
+
+    /// The user's own requests with a ChatGPT or Claude plan never ask; Live and
+    /// other clients still do (the brain's `never_asks`).
+    var neverAsks: Bool { state.claudeWidget || state.useChatGPTPlan }
+
+    var safety: some View {
+        Form {
+            Section(header: FormHeader(sfText("Asking first"))) { askingRows }
+            Section(header: FormHeader(sfText("Mouse and keyboard"))) { controlRows }
+        }
+    }
+
+    @ViewBuilder var askingRows: some View {
+        Toggle(isOn: $state.confirmRisky) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(sfText("Ask before sending, deleting, paying or entering a password"))
+                Text(sfText(neverAsks
+                    ? "Requests with your ChatGPT or Claude plan never ask, and payments, signatures and passwords are left to you. This is for Live and requests from other apps."
+                    : "Off: Starfall asks only before quitting an app or closing a window or tab.")).font(T.callout).foregroundStyle(P.ink2)
+            }
+        }
+        Stepper(value: $state.countdown, in: 1...10) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack { Text(sfText("Countdown")); Spacer(); Text(String(format: sfText("%d s"), state.countdown)).font(T.mono.monospacedDigit()).foregroundStyle(P.ink2) }
+                Text(sfText("How long a confirmation waits. If you don't choose Now, Starfall does not do it.")).font(T.callout).foregroundStyle(P.ink2)
             }
         }
     }
 
-    var safetySection: some View {
-        Section(header: FormHeader(sfText("Safety"))) {
-            Toggle(isOn: $state.confirmRisky) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(sfText("Ask before sending, deleting, paying or entering a password"))
-                    Text(sfText("Off: Starfall asks only before quitting an app or closing a window or tab.")).font(T.callout).foregroundStyle(P.ink2)
-                }
+    @ViewBuilder var controlRows: some View {
+        Toggle(isOn: $state.driveConsent) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(sfText("Allow Drive mode"))
+                Text(sfText("Drive uses your real mouse and keyboard. Press Esc twice to stop.")).font(T.callout).foregroundStyle(P.ink2)
             }
-            Stepper(value: $state.countdown, in: 1...10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack { Text(sfText("Countdown")); Spacer(); Text("\(state.countdown) s").font(T.mono.monospacedDigit()).foregroundStyle(P.ink2) }
-                    Text(sfText("How long a confirmation waits. If you don't choose Now, Starfall does not do it.")).font(T.callout).foregroundStyle(P.ink2)
-                }
+        }
+        LabeledContent(sfText("Stop")) { Text(sfText("Esc twice, always on")).foregroundStyle(P.ink2) }
+        VStack(alignment: .leading, spacing: 4) {
+            Picker(sfText("Pointer tolerance"), selection: $state.pointerTolerance) {
+                ForEach(PointerTolerance.allCases, id: \.self) { Text(sfText($0.title)).tag($0) }
             }
-            Toggle(isOn: $state.driveConsent) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(sfText("Allow Drive mode"))
-                    Text(sfText("Drive uses your real mouse and keyboard. Press Esc twice to stop.")).font(T.callout).foregroundStyle(P.ink2)
-                }
-            }
-            LabeledContent(sfText("Stop")) { Text(sfText("Esc twice, always on")).foregroundStyle(P.ink2) }
-            VStack(alignment: .leading, spacing: 4) {
-                Picker(sfText("Pointer tolerance"), selection: $state.pointerTolerance) {
-                    ForEach(PointerTolerance.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                Text(state.pointerTolerance.note + " Used in Drive and Dry-run.").font(T.callout).foregroundStyle(P.ink2)
-            }
+            .pickerStyle(.segmented)
+            Text(sfText(state.pointerTolerance.note) + " " + sfText("Used in Drive and Dry-run.")).font(T.callout).foregroundStyle(P.ink2)
         }
     }
 
-    var brainSection: some View {
-        Section(header: FormHeader(sfText("Brain"))) {
-            LabeledContent(sfText("Brain")) {
-                HStack(spacing: 8) {
-                    statusDot
-                    TextField("", text: $state.brainURL).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 230)
-                    if case .unreachable = state.status { Button(sfText("Retry")) { state.connect() } }
-                }
+    /// Where the brain is, for whoever runs their own.
+    @ViewBuilder var engineRows: some View {
+        LabeledContent(sfText("Address")) {
+            HStack(spacing: 8) {
+                statusDot
+                TextField("", text: $state.brainURL).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 240)
+                    .accessibilityLabel(sfText("Address"))
+                if case .unreachable = state.status { Button(sfText("Retry")) { state.connect() } }
             }
-            if let note = state.brainNote {
-                Text(note).font(T.callout).foregroundStyle(P.ink2).textSelection(.enabled)
+        }
+        if let note = state.brainNote {
+            Text(sfMessage(note)).font(T.callout).foregroundStyle(P.ink2).textSelection(.enabled)
+        }
+        Toggle(isOn: $state.autoStartBrain) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(sfText("Start the brain automatically"))
+                Text(sfText("When none is running on this Mac, Starfall starts its own.")).font(T.callout).foregroundStyle(P.ink2)
             }
-            Toggle(isOn: $state.autoStartBrain) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(sfText("Start the brain automatically"))
-                    Text(sfText("When nothing answers at a local brain URL, Starfall starts one with your model and keys."))
-                        .font(T.callout).foregroundStyle(P.ink2)
-                }
-            }
-            LabeledContent(sfText("Provider and model")) {
-                HStack {
-                    Picker("", selection: Binding(get: { state.provider }, set: { name in
-                        state.provider = name
-                        state.model = ModelChoice.preselectedModel(provider: name)
-                        state.brainSettingsChanged()
-                    })) {
-                        ForEach(BrainLaunch.providers, id: \.name) { Text($0.name).tag($0.name) }
-                    }.labelsHidden().frame(width: 110)
-                    TextField("", text: $state.model).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 130)
-                        .onSubmit { state.brainSettingsChanged() }
-                }
-            }
-            ModelPicksNote(provider: state.provider, model: state.model)
-            ChatGPTPlanRow(state: state)
         }
     }
 
@@ -207,7 +197,7 @@ struct SettingsView: View {
             case .connected: return (sfText("Connected"), P.landed)
             case .connecting: return (sfText("Connecting"), P.hold)
             case .unreachable: return (sfText("Not reachable"), P.cutaway)
-            case .off: return (sfText("Not connected"), P.ink3)
+            case .off: return (sfText("Not connected"), P.ink2)
             }
         }()
         return HStack(spacing: 5) {
@@ -221,46 +211,48 @@ struct SettingsView: View {
 
     var models: some View {
         Form {
-            Section(header: FormHeader(sfText("Widget assistant"))) {
-                Picker(sfText("Voice and text"), selection: $state.claudeWidget) {
-                    Text(state.provider.contains("Codex") || state.provider.contains("ChatGPT") ? "ChatGPT" : state.provider).tag(false)
-                    Text("Claude Code").tag(true)
-                }
-                .disabled(state.live || state.listening || state.conversation || state.claudeTicket != nil)
-                if state.claudeWidget {
-                    Text(sfText("Claude Code runs in the background with your Claude plan. Local speech only. Starfall asks before each screen share and action.")).font(T.caption)
+            if case .unreachable = state.status {
+                Section {
+                    LabeledContent(sfText("Brain")) {
+                        HStack(spacing: 8) { statusDot; Button(sfText("Retry")) { state.connect() } }
+                    }
+                    if let note = state.brainNote { Text(sfMessage(note)).font(T.callout).foregroundStyle(P.ink2).textSelection(.enabled) }
                 }
             }
-            brainSection
-            Section(header: FormHeader(sfText("API keys"))) {
-                Picker(sfText("Key"), selection: $keyAccount) {
-                    ForEach(BrainLaunch.keyAccounts, id: \.self) { Text($0).font(T.mono) }
-                }
-                .onChange(of: keyAccount) { _, _ in
-                    keyDraft = KeychainDraft()
-                }
-                if KeychainStore.has(account: keyAccount) && !keyDraft.replacing {
-                    LabeledContent(sfText("Saved in Keychain")) {
-                        Button(sfText("Replace")) { keyDraft.beginReplacement() }
-                    }
-                } else {
-                    HStack {
-                        SecureField(sfText("Paste the key"), text: $keyDraft.value)
-                        Button(sfText("Save")) {
-                            if keyDraft.save(using: { KeychainStore.save($0, account: keyAccount) }) {
-                                state.keySaved(account: keyAccount)
-                            }
-                        }.disabled(!keyDraft.canSave)
-                    }
-                }
-                if keyDraft.saveFailed { Text(sfText("Could not save to Keychain. Try again.")).foregroundStyle(.red) }
-                Text(sfText("Keys stay in your login Keychain. Starfall hands the selected model's key (and the OpenAI key, for voice) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing the model restarts that brain. A brain you start yourself, or a remote one, uses its own environment."))
-                    .font(T.callout).foregroundStyle(P.ink2)
+            ModelSettings(state: state)
+            Section {
+                DisclosureGroup(sfText("Saved API keys")) { savedKeys }
+                DisclosureGroup(sfText("Brain")) { engineRows }
             }
         }
     }
 
-    var safety: some View { Form { safetySection } }
+    /// Every key, also one kept for voice only.
+    @ViewBuilder var savedKeys: some View {
+        Picker(sfText("Key"), selection: $keyAccount) {
+            ForEach(BrainLaunch.keyAccounts, id: \.self) { Text($0).font(T.mono) }
+        }
+        .onChange(of: keyAccount) { _, _ in
+            keyDraft = KeychainDraft()
+        }
+        if KeychainStore.has(account: keyAccount) && !keyDraft.replacing {
+            LabeledContent(sfText("Saved in Keychain")) {
+                Button(sfText("Replace")) { keyDraft.beginReplacement() }
+            }
+        } else {
+            HStack {
+                SecureField(sfText("Paste the key"), text: $keyDraft.value)
+                Button(sfText("Save")) {
+                    if keyDraft.save(using: { KeychainStore.save($0, account: keyAccount) }) {
+                        state.keySaved(account: keyAccount)
+                    }
+                }.disabled(!keyDraft.canSave)
+            }
+        }
+        if keyDraft.saveFailed { Text(sfText("Could not save to Keychain. Try again.")).foregroundStyle(P.cutawayText) }
+        Text(sfText("Keys stay in your login Keychain, never in files or logs. Starfall gives them only to the brain it starts on this Mac, and restarts it when you save one."))
+            .font(T.callout).foregroundStyle(P.ink2)
+    }
 
     var privacy: some View {
         Form {
@@ -275,26 +267,34 @@ struct SettingsView: View {
                         ForEach(Self.appChoices(state.privateApp), id: \.self) { Text($0).tag($0) }
                     }
                 }
-                Text(state.sendingText + ".").font(T.callout).foregroundStyle(P.ink2)
+                Text(sfMessage(state.sendingText) + ".").font(T.callout).foregroundStyle(P.ink2)
                 Text(state.captureMode == .screen
                      ? sfText("Every window on the display you are using streams to the model while Starfall runs, plus your voice and the text of the app you are using.")
                      : sfText("Only that app's windows are sent; everything else is blacked out, and Starfall reads and acts in that app only."))
                     .font(T.callout).foregroundStyle(P.ink2)
                 if state.companion.memoryEnabled {
-                    Text(state.shownRecipients.isEmpty ? Disclosure.memoryLocal : Disclosure.memorySent)
+                    Text(sfText(state.shownRecipients.isEmpty ? Disclosure.memoryLocal : Disclosure.memorySent))
                         .font(T.callout).foregroundStyle(P.ink2)
                 }
                 if appNotes.answer.enabled, !appNotes.answer.apps.isEmpty {
-                    Text(Disclosure.appNotesLine(recipient: state.notesRecipient))
+                    Text(sfMessage(Disclosure.appNotesLine(recipient: state.notesRecipient)))
                         .font(T.callout).foregroundStyle(P.ink2)
                 }
             }
             Section(header: FormHeader(sfText("What the model sees"))) {
-                Toggle(sfText("Let the model see Starfall"), isOn: $state.letModelSeeFreefall)
-                Text(sfText("Off: the buddy, pills and popover are hidden from screen capture.")).font(T.callout).foregroundStyle(P.ink2)
-                Toggle(sfText("Hide password managers"), isOn: $state.hidePasswordManagers)
-                Text(sfText("On: the visible part of 1Password, Bitwarden, KeePassXC, Dashlane, LastPass, Proton Pass, Keychain Access, Passwords and password prompt windows is black in every frame. Browser extension popups are not covered."))
-                    .font(T.callout).foregroundStyle(P.ink2)
+                Toggle(isOn: $state.letModelSeeFreefall) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(sfText("Let the model see Starfall"))
+                        Text(sfText("Screenshots then include Starfall's own pointer and windows.")).font(T.callout).foregroundStyle(P.ink2)
+                    }
+                }
+                Toggle(isOn: $state.hidePasswordManagers) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(sfText("Hide password managers"))
+                        Text(sfText("Blacks out password apps such as 1Password, Bitwarden, KeePassXC and Passwords, and windows that ask for a password. Browser extension popups are not covered."))
+                            .font(T.callout).foregroundStyle(P.ink2)
+                    }
+                }
             }
             memorySection
             appNotesSection
@@ -307,10 +307,10 @@ struct SettingsView: View {
                     PermissionsModel.open("Privacy_Accessibility")
                 }
                 if let note = ControlPermission.note() {
-                    Text(note).font(T.callout).foregroundStyle(P.ink2)
+                    Text(sfText(note)).font(T.callout).foregroundStyle(P.ink2)
                 }
                 if let stale = InputReadiness.staleGrantNote(granted) {
-                    Text(stale).font(T.callout).foregroundStyle(P.ink2)
+                    Text(sfMessage(stale)).font(T.callout).foregroundStyle(P.ink2)
                 }
                 permissionRow(sfText("Microphone"), mic.status == .authorized,
                               button: mic.status == .notDetermined ? sfText("Allow") : sfText("Open")) {
@@ -335,8 +335,8 @@ struct SettingsView: View {
     func permissionRow(_ name: String, _ ok: Bool, button: String = sfText("Open"), action: @escaping () -> Void) -> some View {
         LabeledContent(sfText(name)) {
             HStack {
-                Image(systemName: ok ? "checkmark.circle.fill" : "circle").foregroundStyle(ok ? P.landed : P.ink3)
-                Button(sfText(button), action: action)
+                Image(systemName: ok ? "checkmark.circle.fill" : "circle").foregroundStyle(ok ? P.landedText : P.ink2)
+                Button(sfText(button), action: action).accessibilityLabel(sfText(button) + ", " + sfText(name))
             }
         }
     }
@@ -356,7 +356,7 @@ struct SettingsView: View {
                         state.companion.open = s
                     }
                 }
-                if let note = state.openShortcutNote { Text(note).font(T.callout).foregroundStyle(P.cutaway) }
+                if let note = state.openShortcutNote { Text(sfMessage(note)).font(T.callout).foregroundStyle(P.cutawayText) }
                 LabeledContent(sfText("Stop everything")) { Keycap(text: "Esc Esc") }
                 LabeledContent(sfText("Also stop with")) {
                     ShortcutRecorder(current: state.companion.stop, others: [state.companion.talk, state.companion.open],
@@ -365,11 +365,11 @@ struct SettingsView: View {
                     }
                 }
                 LabeledContent(sfText("Confirm / cancel")) { HStack { Keycap(text: "Return"); Keycap(text: "Esc") } }
-                if let note = state.shortcutNote { Text(note).font(T.callout).foregroundStyle(P.cutaway) }
+                if let note = state.shortcutNote { Text(sfMessage(note)).font(T.callout).foregroundStyle(P.cutawayText) }
                 Text(sfText("Esc twice always stops everything and cannot be changed. Shortcuts macOS already uses (Spotlight, screenshots, app switching and others) are refused."))
                     .font(T.callout).foregroundStyle(P.ink2)
                 if state.companion.talk != .defaultTalk {
-                    Button(sfText("Restore ⌃Space")) { state.companion.talk = .defaultTalk }.buttonStyle(LinkButton())
+                    Button(sfText("Restore ⌃Space")) { state.companion.talk = .defaultTalk }
                 }
             }
         }
@@ -379,7 +379,8 @@ struct SettingsView: View {
 
     var voice: some View {
         Form {
-            Section(header: FormHeader(sfText("Voice"))) {
+            SpeechRecognitionSection(state: state)
+            Section(header: FormHeader(sfText("Microphone"))) {
                 Picker(sfText("Microphone"), selection: Binding(get: { state.companion.microphoneUID ?? "" },
                                                         set: { state.companion.microphoneUID = $0.isEmpty ? nil : $0 })) {
                     Text(sfText("System default")).tag("")
@@ -388,38 +389,14 @@ struct SettingsView: View {
                         Text(sfText("Not connected (system default)")).tag(uid)
                     }
                 }
-                LabeledContent(sfText("Format")) { Text("24 kHz mono, 40 ms chunks").font(T.mono).foregroundStyle(P.ink2) }
                 Text(sfText("The microphone opens while you hold the talk keys, and stays open while Live is on. A chosen microphone that is unplugged falls back to the system default."))
                     .font(T.callout).foregroundStyle(P.ink2)
             }
-            Section(header: FormHeader(sfText("Speech to text"))) {
-                Toggle(isOn: Binding(get: { state.voiceLocal }, set: { on in state.setVoiceLocal(on) })) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(sfText("Voice stays on this Mac"))
-                        Text("Your speech is turned into text by a Whisper server on this Mac (\(BrainLaunch.Voice.localURL)), never sent to a cloud service. The text of your request still goes to the model you picked. Live mode stays off while this is on, because it streams your voice to its model. Set up the server once: the README section Voice that stays on your Mac.")
-                            .font(T.callout).foregroundStyle(P.ink2)
-                        if let m = LocalSpeechModel.named(state.speechModel) {
-                            // The model wins over this switch, so off here does not mean Live can start.
-                            Text("\(m.name) is picked below, in Speech recognition. Live mode stays off while it is, even with this switch off.")
-                                .font(T.callout).foregroundStyle(P.ink2)
-                        }
-                    }
-                }
-                Picker(sfText("Language"), selection: Binding(get: { state.voiceLanguage }, set: { code in
-                    state.voiceLanguage = code
-                    state.brainSettingsChanged()
-                })) {
-                    ForEach(BrainLaunch.Voice.languages, id: \.code) { Text($0.name).tag($0.code) }
-                }
-                Text(sfText("The language you speak. It goes to speech to text and tells the model how to read your request. Applies to the brain Starfall starts."))
-                    .font(T.callout).foregroundStyle(P.ink2)
-            }
-            SpeechRecognitionSection(state: state)
             Section(header: FormHeader(sfText("Spoken replies"))) {
                 Toggle(isOn: $state.voiceOn) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(sfText("Speak replies"))
-                        Text(sfText("Off by default. Answers are always written on screen; this reads them out loud too."))
+                        Text(sfText("Answers are always written on screen; this reads them out loud too."))
                             .font(T.callout).foregroundStyle(P.ink2)
                     }
                 }
@@ -441,10 +418,10 @@ struct SettingsView: View {
                 HStack {
                     Text(sfText("Rate")).accessibilityHidden(true)
                     Spacer()
-                    Text(sfText("Slow")).font(T.caption).foregroundStyle(P.ink3)
-                    Slider(value: $state.voiceRate, in: 0...1).frame(width: 150)
+                    Text(sfText("Slow")).font(T.caption).foregroundStyle(P.ink2)
+                    Slider(value: $state.voiceRate, in: 0...1).labelsHidden().frame(width: 150)
                         .accessibilityLabel(sfText("Speech rate"))
-                    Text(sfText("Fast")).font(T.caption).foregroundStyle(P.ink3)
+                    Text(sfText("Fast")).font(T.caption).foregroundStyle(P.ink2)
                 }
                 .disabled(!state.voiceOn)
                 LabeledContent(sfText("Test")) {
@@ -459,8 +436,25 @@ struct SettingsView: View {
                         : sfText("Needs an OpenAI key (Settings > Models). Until then replies are spoken on this Mac.")))
                     .font(T.callout).foregroundStyle(P.ink2)
             }
+            whisperServer
         }
         .onAppear { microphoneList = state.microphones.inputDevices() }
+    }
+
+    /// A Whisper server the user runs, for whoever set one up.
+    var whisperServer: some View {
+        Section {
+            DisclosureGroup(sfText("Your own Whisper server")) {
+                Toggle(isOn: Binding(get: { state.voiceLocal }, set: { on in state.setVoiceLocal(on) })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(sfText("Use the server on this Mac"))
+                        Text(BrainLaunch.Voice.localURL).font(T.mono).foregroundStyle(P.ink2)
+                        Text(sfText("Counts only while Cloud is chosen above. Your voice then goes to that server instead of a cloud service."))
+                            .font(T.callout).foregroundStyle(P.ink2)
+                    }
+                }
+            }
+        }
     }
 
     @ViewState var launchAtLogin = false
@@ -473,13 +467,19 @@ struct SettingsView: View {
                 launchAtLogin = state.loginItem.isOn
                 launchNote = state.loginItem.note
             }))
-            if let launchNote { Text(launchNote).font(T.callout).foregroundStyle(P.ink2) }
-            Toggle(isOn: $state.updateDaily) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(sfText("Check for updates once a day"))
-                    Text(sfText("Asks GitHub for a newer signed release and only tells you; nothing downloads without your OK. Off: Starfall checks only when you pick Check for Updates in the menu-bar icon's right-click menu."))
-                        .font(T.callout).foregroundStyle(P.ink2)
+            if let launchNote { Text(sfText(launchNote)).font(T.callout).foregroundStyle(P.ink2) }
+            if UpdateController.offered {
+                Toggle(isOn: $state.updateDaily) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(sfText("Check for updates once a day"))
+                        Text(sfText("Tells you when a new version is out. Nothing downloads without your OK."))
+                            .font(T.callout).foregroundStyle(P.ink2)
+                    }
                 }
+            }
+            LabeledContent(sfText("Onboarding")) {
+                Button(sfText("Run onboarding again")) { state.runOnboarding() }
+                    .accessibilityHint(sfText("Opens the first-run setup from the start. Your settings and consent stay."))
             }
         }
         .onAppear {
@@ -489,18 +489,19 @@ struct SettingsView: View {
     }
 
     @ViewState var memoryContents = MemoryStore.Contents()
+    @ViewState var clearsMemory = false
 
     var memorySection: some View {
         Section(header: FormHeader(sfText("Memory"))) {
             Toggle(isOn: $state.companion.memoryEnabled) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(sfText("Remember my recent tasks and preferences"))
-                    Text(sfText("Kept only on this Mac in ~/.freefall/memory.json (readable by you alone). A short summary goes to the model you picked with each request, so it plans with your context. Nothing else leaves the Mac."))
+                    Text(sfText("Kept on this Mac. A short summary goes to the chosen model with each request."))
                         .font(T.callout).foregroundStyle(P.ink2)
                 }
             }
             if memoryContents.isEmpty {
-                Text(sfText("Nothing remembered yet.")).font(T.callout).foregroundStyle(P.ink3)
+                Text(sfText("Nothing remembered yet.")).font(T.callout).foregroundStyle(P.ink2)
             } else {
                 ForEach(memoryContents.preferences) { e in
                     LabeledContent(sfText("Preference")) { Text(e.text).font(T.callout).lineLimit(2).textSelection(.enabled) }
@@ -509,11 +510,17 @@ struct SettingsView: View {
                     LabeledContent(sfText("Task")) { Text(e.text).font(T.callout).lineLimit(1).truncationMode(.middle).textSelection(.enabled) }
                 }
             }
-            Button(sfText("Clear memory")) {
+            Button(sfText("Clear memory")) { clearsMemory = true }
+                .disabled(memoryContents.isEmpty)
+        }
+        .confirmationDialog(sfText("Clear everything Starfall remembers?"), isPresented: $clearsMemory, titleVisibility: .visible) {
+            Button(sfText("Clear memory"), role: .destructive) {
                 state.clearMemory()
                 memoryContents = state.memory.load()
             }
-            .disabled(memoryContents.isEmpty)
+            Button(sfText("Cancel"), role: .cancel) {}
+        } message: {
+            Text(sfText("Your saved tasks and preferences are deleted. This cannot be undone."))
         }
         .onAppear { memoryContents = state.memory.load() }
     }
@@ -522,12 +529,12 @@ struct SettingsView: View {
     /// only while that app is the one Freefall works in or the one in front.
     var appNotesSection: some View {
         Section(header: FormHeader(sfText("Notes for one app"))) {
-            Text(sfText("Instructions the model follows in one app only, such as how to sign emails in your mail app. An app's notes are sent only with requests while that app is the one Starfall works in or the one in front, never for other apps. They never turn confirmations off."))
+            Text(sfText("Instructions the model follows in one app only, such as how to sign emails."))
                 .font(T.callout).foregroundStyle(P.ink2)
-            Text(Disclosure.appNotesLine(recipient: state.notesRecipient)).font(T.callout).foregroundStyle(P.ink2)
+            Text(sfMessage(Disclosure.appNotesLine(recipient: state.notesRecipient))).font(T.callout).foregroundStyle(P.ink2)
             if !appNotes.answer.enabled {
-                Text(sfText("Notes are off in the brain's config (app_notes = false), so none are sent."))
-                    .font(T.callout).foregroundStyle(P.ink3)
+                Text(sfText("Notes are turned off in the brain's settings file, so none are sent."))
+                    .font(T.callout).foregroundStyle(P.ink2)
             }
             ForEach(appNotes.answer.appNames, id: \.self) { app in
                 LabeledContent(app) {
@@ -553,10 +560,10 @@ struct SettingsView: View {
                 appNotes.add(app: noteApp, note: noteText) { ok in if ok { noteText = "" } }
             }
             .disabled(appNotes.working || noteApp.isEmpty || noteText.trimmingCharacters(in: .whitespaces).isEmpty)
-            if let why = appNotes.error { Text(why).font(T.callout).foregroundStyle(.red) }
+            if let why = appNotes.error { Text(why).font(T.callout).foregroundStyle(P.cutawayText) }
         }
         .confirmationDialog(
-            "Remove all notes for \(removeNotesApp ?? "this app")?",
+            sfMessage("Remove all notes for \(removeNotesApp ?? sfText("this app"))?"),
             isPresented: Binding(get: { removeNotesApp != nil }, set: { if !$0 { removeNotesApp = nil } }),
             titleVisibility: .visible
         ) {
@@ -590,7 +597,7 @@ struct SettingsView: View {
                     Button(sfText("Copy a report")) { reportNote = state.pasteboard.write(state.diagnosticReport()) ? sfText("Copied") : sfText("Could not copy") }
                     if let reportNote { Text(reportNote).font(T.caption).foregroundStyle(P.ink2) }
                 }
-                Text(DiagnosticReport.contents).font(T.callout).foregroundStyle(P.ink2)
+                Text(sfText(DiagnosticReport.contents)).font(T.callout).foregroundStyle(P.ink2)
             }
         }
     }

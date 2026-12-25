@@ -3,6 +3,7 @@
 import asyncio
 import json
 import math
+import re
 import struct
 import sys
 import time
@@ -12,6 +13,7 @@ from collections import deque
 from contextlib import AsyncExitStack, contextmanager, suppress
 from dataclasses import asdict, replace
 from io import BytesIO
+from urllib.parse import quote as escape_url
 
 from PIL import Image
 
@@ -19,13 +21,13 @@ from .. import draw, instant
 from ..act.events import sync_held
 from ..app_notes import AppNotes
 from ..audio import local_speech
-from ..audio.local_speech import LocalSpeechError, is_local
+from ..audio.local_speech import APPLE, LocalSpeechError, is_local
 from ..audio.early import EarlyTranscriber, early_enabled
 from ..audio.stt import AudioTooLong, MissingSTTKey, SpeechOff, make_stt, voice_stays_local
-from ..audio.utterance import clean_transcript, heard_speech, is_stop
+from ..audio.utterance import clean_transcript, heard_speech, is_stop, without_name
 from ..brain import BrainConfig
 from ..brain.loop import REFUSED_STUCK
-from ..brain.prompt import BACKGROUND_HINT
+from ..brain.prompt import BACKGROUND_HINT, FOCUS_HINT
 from ..commands import PIXELS
 from ..config import split_spec
 from ..platforms import PLATFORMS, resolve_platform  # `platform` in session.create (platforms.py)
@@ -42,9 +44,10 @@ from ..tasks import TaskStore
 from ..tasks.routines import Recording
 from ..typed_text import remember as remember_typed
 from ..typed_text import scrub as scrub_typed
-from ..elements import ElementStore
+from ..elements import ControlsUnderClick, ElementStore, claude_controls, claude_shortcuts, parse_table
+from ..open_links import link_error
 from ..types import Frame
-from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
+from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, in_language_of, scripted
 from . import claude_code, routines
 from .. import calculator
 from ..brain.loop import browser_lookup_request
@@ -263,12 +266,44 @@ LIVE_TOOL_STOP_WAIT_S = 2.0
 WIDGET_REQUEST_S = 300  # a request's whole life, the same as the app's own timeout
 WIDGET_WAIT_S = 25  # one widget_wait call; under the bridge's own 40 s limit
 WIDGET_HANDOFF_S = 3  # for a waiting terminal to read its request before a new one opens
+URL_SAFE = "%/?#[]@!$&'()*+,;=:-._~"
+CLAUDE_SETTLED_S = 3  # at most, for a page that is still loading
+# Sent with the new screen when nothing on it differs from the one before.
+UNCHANGED = (
+    "Nothing on the screen changed. The steps were sent; do not click elsewhere to test clicking. "
+    "Pick another listed control or open the exact link."
+)
+CLAUDE_SETTLE_S = 0.25  # for an app to draw what an action changed, before the next picture
+APP_TURNS = 20  # a planner task that sees the app it works in
+CLAUDE_OPEN_S = 0.8  # for an app that was just opened to show its window
 WIDGET_RETURN_S = 10  # for a terminal that has just answered to come back for the next request
-WIDGET_ASK_S = dict(starfall_observe=60, starfall_act=25)  # an action's screen must still be recent
-WIDGET_VERBS = dict(click="클릭", double="두 번 클릭", scroll="스크롤", press="키 누르기", type="입력", open="열기")
 
 # Longest push to talk transcribed (24 kHz PCM16 in the buffer); also DeepSeek's cap.
 MAX_TALK_S = 120
+
+
+class ClaudeTalk:
+    """What was said lately, so "yes, that too" is understood although each
+    request has a Claude Code of its own. Kept in memory only, and short."""
+
+    KEEP, FOR_S = 4, 900
+
+    def __init__(self):
+        self.turns = []  # [when, request, answer or None]
+
+    def add(self, text):
+        """`text` as Claude gets it: after the conversation so far."""
+        now = time.monotonic()
+        self.turns = [t for t in self.turns if now - t[0] < self.FOR_S][-self.KEEP:]
+        before = [f"User: {asked[:300]}\nYou: {answer[:600] if answer else '(stopped before the end)'}" for _, asked, answer in self.turns]
+        self.turns.append([now, text, None])
+        if not before:
+            return text
+        return "The conversation so far, for reference only:\n" + "\n".join(before) + "\n\nThe request now:\n" + text
+
+    def answered(self, text):
+        if self.turns:  # none when Memory was cleared meanwhile
+            self.turns[-1][0], self.turns[-1][2] = time.monotonic(), text
 
 
 class WidgetRequest:
@@ -282,7 +317,11 @@ class WidgetRequest:
         self.missed = set()  # terminals that did not read it in time and lost it
         self.owner = None  # the terminal that read it; no other may act on it
         self.read = asyncio.Event()
-        self.headless = False  # run by claude_code.py: this session asks before each share and action
+        self.headless = False  # run by claude_code.py, without a window
+        self.acted = False  # Claude Code has run something for it
+        self.shortcuts = set()  # the apps whose shortcuts it has been given
+        self.model = None  # the Claude model the user picked, or the plan's own
+        self.run = None  # then the id its Claude Code was started with
 
 
 class Session:
@@ -345,6 +384,12 @@ class Session:
         self.widget_last = None  # the terminal that read the last request
         self.widget_back = 0.0  # until then widget_last is expected to wait again
         self.widget_handoff = None
+        self.claude_left = ""  # why its last step was not carried out: a payment or password, or a second send
+        self.claude_stepping = False  # the lines being run now are its own (dispatch.never_asks)
+        self.claude_view = None  # the numbered controls it last got
+        self.claude_talk = ClaudeTalk()
+        self.claude_app = None  # the name of the app it last looked at
+        self.claude = claude_code.Runs()
         self.widget_run = None  # Claude Code without a window, for the current request
         self.stops = 0  # stop() calls so far: a screen read begun before one is not returned
         self.transcription = None
@@ -648,8 +693,8 @@ class Session:
         # and never queue multiple jobs behind the final transcription.
 
     def preview_caption(self):
-        if not is_local(getattr(self.cfg, "stt", "") or ""):
-            return
+        if self.cfg.stt == APPLE or not is_local(getattr(self.cfg, "stt", "") or ""):
+            return  # with Apple's, the app shows its own words while the user speaks
         if self.caption_job is not None and not self.caption_job.done():
             return
         if len(self.audio) - self.caption_at < 38400:  # 800 ms, PCM16 at 24 kHz
@@ -715,7 +760,7 @@ class Session:
         tags dropped, a stop word stops, anything else is the user's task)."""
         await self.listen(b"", transcript=text)
 
-    async def listen(self, pcm, early=None, transcript: str | None = None):
+    async def listen(self, pcm, early=None, transcript: str | None = None, named: bool = False):
         try:
             failure = None
             text = transcript
@@ -731,6 +776,9 @@ class Session:
             # Speech-to-text writes noise as tags ("[BLANK_AUDIO]", "(coughing)"):
             # those are not a request, so nothing is planned for them.
             text = clean_transcript(text)
+            if text and named:  # another app is playing sound: only words for Starfall count
+                called = without_name(text)
+                text = called or (text if is_stop(text) else "")
             if not text:
                 await self.emit("error", code="audio", message="No speech heard")
                 return
@@ -796,7 +844,7 @@ class Session:
         log(f"push to talk: {short} {redact(detail)}" if detail != short else f"push to talk: {short}")
         await self.emit("error", code="audio", message=short, **({"speech_fallback": True} if fallback else {}))
 
-    async def queue_widget(self, ticket, text):
+    async def queue_widget(self, ticket, text, model=None):
         if not isinstance(ticket, str) or str(uuid.UUID(ticket)).upper() != ticket:
             raise ValueError("invalid widget request")
         if not isinstance(text, str) or not text.strip() or len(text) > 12000:
@@ -804,6 +852,7 @@ class Session:
         if self.mode != "background" or self.guard_tripped() or self.turn_busy():
             raise ValueError("background session is not ready")
         self.widget_request = item = WidgetRequest(ticket, text)
+        item.model = model if model in claude_code.MODELS else None
         back = self.widget_back - time.monotonic()
         if self.offer_widget(item):
             self.widget_handoff = asyncio.create_task(self.hand_off_widget(item, WIDGET_HANDOFF_S))
@@ -830,37 +879,243 @@ class Session:
         if cli is None:
             await self.emit("starfall.widget", role="ready:" + item.ticket, text="", final=True)
             return
-        item.headless, item.owner = True, uuid.uuid4().hex
-        item.read.set()
+        item.headless = True
+        began = time.monotonic()
+        self.claude_log("request", model=item.model)
         await self.label("Thinking")
         try:
             left = item.expires - time.monotonic()
-            text = await claude_code.answer(cli, item.text, item.ticket, item.owner, left)
+            async with self.claude.running(cli, item.model) as run:
+                item.run, item.owner = run.id, run.listener
+                item.read.set()
+
+                async def say(note):
+                    # A note to itself in English is not for a user who asked in Korean.
+                    korean = re.compile("[가-힣]")
+                    if self.widget_request is item and (korean.search(note) or not korean.search(item.text)):
+                        await self.emit("starfall.widget", role="progress:" + item.ticket, text=redact(note)[:300], final=False)
+
+                asked = self.claude_talk.add(item.text)
+                text = await run.answer(asked, left, say)
+                self.claude_talk.answered(text)
+                self.claude_log("answer", began)
         except Exception as exc:
             log(f"claude code: {type(exc).__name__}: {redact(str(exc))[:300]}")
-            text = "Claude Code가 요청을 마치지 못했습니다. " + redact(str(exc))[:300]
+            if isinstance(exc, TimeoutError):
+                minutes = WIDGET_REQUEST_S // 60
+                text = in_language_of(item.text, f"Claude가 {minutes}분 안에 끝내지 못해 멈췄습니다.", f"Claude did not finish within {minutes} minutes, so it was stopped.")
+            else:
+                text = in_language_of(item.text, "Claude Code가 요청을 마치지 못했습니다. ", "Claude Code did not finish the request. ") + redact(str(exc))[:300]
         if self.widget_request is not item:
             return
         self.widget_request = None
         await self.label("Listening")
         await self.emit("starfall.widget", role="answer:" + item.ticket, text=text[:8000], final=True)
 
-    async def approve_widget(self, item, op, lines=()):
-        """Ask the user in Starfall before Claude Code sees the screen or acts:
-        every time, also with the app's own confirmations turned off."""
-        if op == "starfall_observe":
-            summary = "Claude에 현재 화면 공유"
-        else:
-            verb, _, rest = " ".join(lines).partition(" ")
-            summary = f"Claude: {WIDGET_VERBS.get(verb, verb)} {rest}"
-        key, wait = uuid.uuid4().hex, WIDGET_ASK_S[op]
-        await self.label("Waiting for you")
-        approved = await self.request(key, "confirm.request", wait, confirm_id=key, summary=summary, countdown_s=wait)
-        if self.widget_request is not item:
+    async def share_screen(self, args):
+        self.idle()
+        if self.ws is None or self.mode != "background" or self.platform != "macos":
+            raise ValueError("Connect Starfall in macOS background mode")
+        stops = self.stops
+        before = self.ring.newest()
+        seq = before.seq if before else -1
+        claude = self.claude_acting()
+        # A background request sees the app it works in, not a whole display
+        # scaled down until nothing on it can be read.
+        await self.emit("starfall.frame.request", **(dict(app="last" if self.widget_request.acted else "front") if claude else {}))
+        if not await self.ring.wait_for(lambda f: f.seq > seq, 6):
+            raise ValueError("No fresh screen. Check Starfall permissions and resume if stopped.")
+        self.idle()
+        if self.mode != "background" or self.frames_held is not None:
+            raise ValueError("Screen unavailable")
+        await self.fresh()
+        controls = await self.claude_look() if claude else None
+        # The waits above take seconds: a stop, an answer or a newer request
+        # in between revokes this one, and its screen must not be shared.
+        if self.stops != stops:
             raise ValueError("Stopped or expired Starfall request")
+        if "widget_id" in args:
+            self.widget_item(args)
+        f = self.ring.newest()
+        shown = dict(jpeg=f.b64(), seq=f.seq, width=f.width, height=f.height, session=self.id)
+        return shown if controls is None else {**shown, "controls": controls}
+
+    async def settled_screen(self, args):
+        """The screen once its controls stop changing (a page that loads)."""
+        end = time.monotonic() + CLAUDE_SETTLED_S
+        shown = await self.share_screen(args)
+        while time.monotonic() < end:
+            await asyncio.sleep(0.2)
+            before, now = shown["controls"], await self.claude_look()
+            if now == before:
+                break
+            shown = await self.share_screen(args)
+        return shown
+
+    async def claude_keys(self, shown):
+        """`shown` with the app's own keyboard shortcuts, once per app and
+        request: Claude need not guess them or look for a button."""
+        item = self.widget_request
+        if self.claude_acting() and self.claude_app and self.claude_app not in item.shortcuts:
+            item.shortcuts.add(self.claude_app)
+            if keys := claude_shortcuts(await self.claude_query("@menus")):
+                return {**shown, "shortcuts": keys}
+        return shown
+
+    async def claude_steps(self, args):
+        """Several actions of a background Claude Code request, each through the
+        safety gate in turn, then the new screen: one model turn, not two per
+        action. The first step that does not run ends the batch."""
+        lines, session = args.get("lines"), args.get("session")
+        if not self.claude_acting() or not isinstance(lines, list) or not lines:
+            raise ValueError("Unsupported action")
+        self.idle()
+        if self.ws is None or self.mode != "background" or self.platform != "macos":
+            raise ValueError("Connect Starfall in macOS background mode")
+        # After an open only keys and text: nothing can be placed on a picture yet.
+        opens = lines[0].startswith("open ") and all(line.partition(" ")[0] in ("press", "type") for line in lines[1:])
+        if session is None and opens and self.ring.newest() is None:  # needs no picture first
+            await self.emit("starfall.frame.request")
+            await self.ring.wait_for(lambda f: True, 6)
+        f = self.ring.newest()
+        placed = f and session == self.id and [f.width, f.height] == args.get("size")
+        if not f or not (placed or session is None and opens):
+            raise ValueError("Session or display changed. Observe again.")
+
+        seen = f.b64(), [line.rpartition(" @")[0] for line in self.claude_view.lines()] if self.claude_view else []
+
+        async def run():
+            for n, written in enumerate(lines):
+                if n and lines[n - 1].startswith(("open ", "press ")):  # a new window or field takes the next keys
+                    await asyncio.sleep(CLAUDE_OPEN_S if lines[n - 1].startswith("open ") else CLAUDE_SETTLE_S)
+                self.widget_item(args).acted = True
+                await self.fresh()
+                line, numbered = self.claude_line(written)
+                b = self.brain()
+                # The controls read with the picture hold for the first step;
+                # a later one may find something else under its point.
+                b.elements = await self.claude_controls(line, self.claude_view if numbered or n == 0 else None)
+                self.widget_item(args)
+                began, self.claude_left = time.monotonic(), ""
+                self.claude_stepping = True
+                try:
+                    await b.raw([line])
+                finally:
+                    self.claude_stepping = False
+                last = b.timings[-1].extra if b.timings else {}
+                self.claude_log("step", began, kind="link" if "://" in line else line.split()[0], numbered=numbered,
+                                verdict=last.get("verdict"), error=str(last.get("error"))[:60])
+                if last.get("error") or last.get("verdict") == "deny":
+                    return dict(done=n, failed=written, why=self.claude_left or redact(str(last.get("error") or "refused"))[:300])
+            return dict(done=len(lines))
+
+        # The widget shows acting apart from thinking: back to Thinking as soon
+        # as Claude has the new screen.
         await self.label("Working")
-        if approved is not True:
-            raise ValueError("The user declined this in Starfall, or did not answer in time. Do not try again; end with what was done so far.")
+        try:
+            return await self.claude_report(args, run(), opens, seen)
+        finally:
+            if self.status == "Working":
+                await self.label("Thinking")
+
+    async def claude_report(self, args, steps, opens, seen):
+        """Run the steps, then what came of them with the new screen."""
+        self.job = asyncio.create_task(steps)
+        try:
+            report = await self.job
+        except asyncio.CancelledError:
+            if asyncio.current_task().cancelling():
+                raise
+            raise ValueError("interrupted") from None
+        await asyncio.sleep(CLAUDE_OPEN_S if opens and len(args["lines"]) == 1 else CLAUDE_SETTLE_S)
+        self.widget_item(args)
+        try:
+            shown = await self.claude_keys(await self.settled_screen(args))
+            if "failed" not in report and (shown["jpeg"], shown.get("controls")) == seen:
+                self.claude_log("unchanged")
+                report["note"] = UNCHANGED
+            return {**report, **shown}
+        except ValueError as exc:
+            self.widget_item(args)  # stopped: an error, not a report
+            return {**report, "screen": str(exc)}
+
+    async def claude_query(self, app):
+        """The controls of one app as the client reads them now, or {}."""
+        if "ax.query" not in self.capabilities:
+            return {}
+        key = "ax_" + uuid.uuid4().hex
+        reply = await self.request(key, "ax.query", 3.0, query_id=key, app=app)
+        return reply if isinstance(reply, dict) else {}
+
+    def claude_log(self, what, since=None, **facts):
+        """One line in the app's local log (~/Library/Logs/Freefall/brain.log)
+        per step: kinds, counts and times, never what is on the screen, typed
+        or asked."""
+        if since is not None:
+            facts["ms"] = round((time.monotonic() - since) * 1000)
+        print("claude", what, *(f"{k}={v}" for k, v in facts.items()), file=sys.stderr, flush=True)
+
+    async def claude_look(self):
+        """Name and number the controls in the app Claude works in: it presses
+        them by number, so a small or crowded target is not missed."""
+        self.claude_view = None
+        reply = await self.claude_query("@focus")
+        self.claude_app = reply.get("app")
+        try:
+            table = parse_table(dict(table="claude", frame_seq=0, frame=reply.get("frame"), elements=claude_controls(reply)))
+        except ValueError:
+            return []
+        self.claude_view = table
+        self.claude_log("screen", size=f"{table.width}x{table.height}", controls=len(table), read=len(reply.get("elements") or []))
+        return [line.rpartition(" @")[0] for line in table.lines()]
+
+    async def claude_controls(self, line, view=None):
+        """For the safety gate: the controls of the app a pixel click of
+        Claude Code's would go to, so that Send, Delete or Pay is recognised.
+        `view`: controls read just now. None when the control under the point
+        cannot be named."""
+        verb, *at = line.replace(",", " ").split()
+        if verb not in ("click", "double"):
+            return None
+        table, frame = None, self.ring.newest()
+        try:
+            x, y = int(float(at[0])), int(float(at[1]))
+
+            def under(e):
+                return e["x"] <= x < e["x"] + e["w"] and e["y"] <= y < e["y"] + e["h"]
+
+            if view is not None and view.fits(frame.width, frame.height):
+                table = view
+            else:
+                reply = await self.claude_query(f"@{x},{y}")
+                found = [e for e in reply.get("elements", []) if isinstance(e, dict)]
+                found.sort(key=lambda e: not under(e))  # first, so the table's cap never drops it
+                if found and under(found[0]):
+                    table = parse_table(dict(table="claude", frame_seq=frame.seq, frame=reply.get("frame"),
+                                             elements=[{**e, "n": n} for n, e in enumerate(found, 1)]))
+        except (ValueError, IndexError, KeyError, TypeError, AttributeError):
+            pass
+        return None if table is None else ControlsUnderClick(table)
+
+    def claude_line(self, line):
+        """`line` as the client runs it: `click #N` as the point of control N,
+        a link with its non-ASCII characters escaped."""
+        if at := re.fullmatch(r"(click|double) #(\d{1,4})", line):
+            el = self.claude_view.get(int(at[2])) if self.claude_view else None
+            if el is None:
+                raise ValueError(f"No control #{at[2]} on the newest screen")
+            return f"{at[1]} {el['x'] + el['w'] // 2} {el['y'] + el['h'] // 2}", True
+        if at := re.fullmatch(r'open "?(https?://[^"\s]+)"?(?: in "?([^"/:]{1,60}?)"?)?', line):
+            link = escape_url(at[1], safe=URL_SAFE)
+            if why := at[2] and link_error(link):
+                raise ValueError(why)
+            # The app's name goes first: the client opens the link in it.
+            return f"open {quote(f'{at[2].strip()} {link}' if at[2] else link)}", False
+        return line, False
+
+    def claude_acting(self):
+        """Whether a background Claude Code request is running."""
+        return self.widget_request is not None and self.widget_request.headless
 
     def offer_widget(self, item):
         """Hand `item` to a waiting terminal that has not missed it already."""
@@ -900,7 +1155,8 @@ class Session:
             # It moved on without an answer. Say so now: the app would show
             # Thinking and refuse new requests until this one expired.
             self.widget_request = None
-            text = "Claude가 답변을 보내지 않고 요청을 마쳤습니다. 터미널을 확인해 주세요."
+            text = in_language_of(item.text, "Claude가 답변을 보내지 않고 요청을 마쳤습니다. 터미널을 확인해 주세요.",
+                                  "Claude ended the request without an answer. Check Terminal.")
             await self.emit("starfall.widget", role="answer:" + item.ticket, text=text, final=True)
         elif item and not item.read.is_set() and item.offered == listener:
             return dict(ticket=item.ticket)  # held for it while it was between two waits
@@ -919,21 +1175,32 @@ class Session:
             if self.widget_waiters.get(listener) is waiter:
                 del self.widget_waiters[listener]
 
-    async def widget_voice(self, ticket, pcm, early):
+    async def widget_voice(self, ticket, pcm, early, named=False, model=None, transcript=None):
+        """Speech for a Claude Code request. The app listens on after each:
+        a noise without words is no error, and with `named` (another app is
+        playing sound) only words that start with Starfall's name count."""
         try:
             if not is_local(self.cfg.stt):
                 raise ValueError("Local speech required")
-            text = await early.take() if early is not None else None
+            text = transcript
+            if text is None and early is not None:
+                text = await early.take()
             if text is None:
                 text = await self.transcribe(pcm) if heard_speech(pcm, 24000) else ""
             text = clean_transcript(text)
             if not text:
-                raise ValueError("No speech heard")
-            if is_stop(text):
-                await self.stop()
-                await self.emit("starfall.widget", role="answer:" + ticket, text="중지됨", final=True)
+                await self.emit("starfall.widget", role="unheard:" + ticket, text="", final=True)
                 return
-            await self.queue_widget(ticket, text)
+            called = without_name(text)
+            if is_stop(called or text):
+                await self.stop()
+                await self.emit("starfall.widget", role="stopped:" + ticket, text="", final=True)
+                return
+            if named and called is None:
+                await self.emit("starfall.widget", role="unnamed:" + ticket, text="", final=True)
+                return
+            text = called or text
+            await self.queue_widget(ticket, text, model)
         except Exception:
             await self.emit("error", code="audio", message="Check local speech and background mode")
 
@@ -979,7 +1246,7 @@ class Session:
                 self.drop_audio()
                 self.audio_overflow = False
             case "starfall.queue":
-                await self.queue_widget(d["ticket"], d["text"])
+                await self.queue_widget(d["ticket"], d["text"], d.get("model"))
             case "input.audio.end" | "starfall.audio":
                 if self.audio_overflow:
                     self.audio_overflow = False
@@ -1005,10 +1272,18 @@ class Session:
                 self.request_pointer = _point(d.get("pointer"))
                 self.reset_caption()
                 early, self.early = self.early, None
+                # The app's own transcript (Apple's model), when it made one.
+                words = d.get("text")
+                words = words[:4000] if isinstance(words, str) else None
+                if words is not None and early is not None:
+                    early.cancel()
+                    early = None
+                pcm, named = bytes(self.audio), d.get("named") is True
                 if event["type"] == "starfall.audio":
-                    self.transcription = asyncio.create_task(self.widget_voice(d["ticket"], bytes(self.audio), early))
+                    work = self.widget_voice(d["ticket"], pcm, early, named, d.get("model"), words)
                 else:
-                    self.transcription = asyncio.create_task(self.listen(bytes(self.audio), early))
+                    work = self.listen(pcm, early, words, named)
+                self.transcription = asyncio.create_task(work)
                 self.audio.clear()
             case "input.text.append":
                 replay = d.get("replay", False)
@@ -1077,6 +1352,7 @@ class Session:
                 self.memory = text.strip()
                 if not self.memory:  # Memory turned off or cleared: forget the earlier tasks too
                     self._history.clear()
+                    self.claude_talk.turns.clear()
             case "answer.insert":
                 await self.insert_answer(d.get("text"))
             case "draw.event":
@@ -1198,6 +1474,28 @@ class Session:
         return (self.owner and not self.local and self.mode == "background"
                 and self.platform == "macos" and self.capture_mode == "screen" and not self.target_app)
 
+    def shows_app(self):
+        """Whether a planner task gets the window it works in as its screen."""
+        return self.opened_controls() and "frame.focus" in self.capabilities
+
+    def chatgpt_acting(self):
+        """Whether the user's own request runs with the ChatGPT plan; not one
+        from Live, an MCP client or the model."""
+        return (self.planning is not None and self.shows_app() and self.current in self.user_tasks
+                and split_spec(self.cfg.provider)[0] in WARM_VENDORS)
+
+    async def look_at_app(self, b):
+        """Before a planner turn: a new picture of the app `b` works in, and
+        its menu shortcuts when it may be another app than before."""
+        await self.label("Thinking")
+        before = self.ring.newest()
+        seq = before.seq if before else -1
+        await self.emit("starfall.frame.request", app="last" if b.opened_any else "front")
+        await self.ring.wait_for(lambda f: f.seq > seq, 2)  # else the turn goes on with the newest one
+        if b.menus_due:
+            b.menus_due = False
+            b.shortcuts = claude_shortcuts(await self.claude_query("@menus"))
+
     def pointer(self):
         """The pointer lane, only for a remote client capturing one target app
         (Private mode). Screen capture and local sessions never get one.
@@ -1239,7 +1537,8 @@ class Session:
             frame_ready=lambda f: self.frame_hold(f) is None and (self.fresh_after is None or f.t > self.fresh_after),
             config=BrainConfig(
                 dry_run=self.mode == "dry-run",
-                max_turns=cfg.turns_for(self.mode),
+                # Going through several pages takes more turns than the usual limit.
+                max_turns=cfg.max_turns or (APP_TURNS if planning and self.shows_app() else cfg.turns_for(self.mode)),
                 max_seconds=cfg.max_seconds,
                 max_tokens=cfg.max_tokens,
                 frames_per_turn=cfg.frames_per_turn,
@@ -1258,7 +1557,8 @@ class Session:
             ),
         )
         if planning and not self.local and self.mode == "background" and resolve_platform(self.platform) == "macos":
-            b.hints.append(BACKGROUND_HINT)
+            b.shows_app = self.shows_app()
+            b.hints.append(FOCUS_HINT if b.shows_app else BACKGROUND_HINT)
         if planning and self.draw_notes:
             b.hints.extend(self.draw_notes)
             self.draw_notes = []
@@ -1389,7 +1689,8 @@ class Session:
             b.browser_lookup = True
             b.hints.append(
                 'Web lookup requested. First open a real search results page in the default browser '
-                'using open "https://www.google.com/search?q=..." with a URL-encoded public query '
+                'using open "https://www.google.com/search?q=..." with a URL-encoded public query, or the browser the '
+                'task names: open "Safari https://www.google.com/search?q=..." '
                 '(respect a specified supported engine). End that turn and inspect a fresh screenshot. '
                 'Never send private text or anything from the screen as the query. Ask if unclear. '
                 'Select a relevant result in the browser, prefer the official source, then read it. '
@@ -1968,7 +2269,9 @@ class Session:
             await self.publish_tasks()
 
     async def close(self):
+        self.claude.closed = True  # prepares no further process
         async with AsyncExitStack() as cleanup:
+            cleanup.push_async_callback(self.claude.close)
             if self.telemetry:
                 cleanup.callback(self.telemetry.close)
             cleanup.callback(self.tasks.close)
@@ -1987,7 +2290,7 @@ class Session:
     def widget_item(self, args):
         """The live widget request these arguments name, or an error."""
         item = self.widget_request
-        if not item or item.ticket != args.get("widget_id") or time.monotonic() >= item.expires:
+        if not item or args.get("widget_id") not in (item.ticket, item.run or item.ticket) or time.monotonic() >= item.expires:
             raise ValueError("Stopped or expired Starfall request")
         listener = args.get("listener")
         if listener in item.missed or (item.offered or listener) != listener:
@@ -2019,33 +2322,12 @@ class Session:
                 self.widget_back = time.monotonic() + WIDGET_RETURN_S
                 await self.emit("starfall.widget", role="answer:" + item.ticket, text=answer, final=True)
                 return "Delivered"
-            if item.headless and op in WIDGET_ASK_S:
-                await self.approve_widget(item, op, args.get("lines") or ())
-                self.widget_item(args)
         if op == "starfall_status":
             return dict(mode=self.mode, connected=self.ws is not None, busy=self.turn_busy(), session=self.id)
         if op == "starfall_observe":
-            self.idle()
-            if self.ws is None or self.mode != "background" or self.platform != "macos":
-                raise ValueError("Connect Starfall in macOS background mode")
-            stops = self.stops
-            before = self.ring.newest()
-            seq = before.seq if before else -1
-            await self.emit("starfall.frame.request")
-            if not await self.ring.wait_for(lambda f: f.seq > seq, 6):
-                raise ValueError("No fresh screen. Check Starfall permissions and resume if stopped.")
-            self.idle()
-            if self.mode != "background" or self.frames_held is not None:
-                raise ValueError("Screen unavailable")
-            await self.fresh()
-            # The waits above take seconds: a stop, an answer or a newer request
-            # in between revokes this one, and its screen must not be shared.
-            if self.stops != stops:
-                raise ValueError("Stopped or expired Starfall request")
-            if "widget_id" in args:
-                self.widget_item(args)
-            f = self.ring.newest()
-            return dict(jpeg=f.b64(), seq=f.seq, width=f.width, height=f.height, session=self.id)
+            return await self.claude_keys(await self.share_screen(args))
+        if op == "starfall_steps":
+            return await self.claude_steps(args)
         if op == "starfall_act":
             f = self.ring.newest()
             if (self.ws is None or self.mode != "background" or args.get("session") != self.id
@@ -2125,7 +2407,10 @@ class Session:
 
                 async def act():
                     await self.fresh()
-                    return await self.brain().raw(args["lines"])
+                    b = self.brain()
+                    if self.claude_acting():
+                        b.elements = await self.claude_controls(args["lines"][0])
+                    return await b.raw(args["lines"])
 
                 self.job = asyncio.create_task(act())
                 try:

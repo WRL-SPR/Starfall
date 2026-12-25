@@ -119,8 +119,17 @@ _STOP_WORDS = {
     "ストップ",
     "止まれ",
     "멈춰",
+    "멈춰 줘",
+    "멈춰줘",
     "그만",
+    "그만해",
+    "그만해 줘",
+    "그만둬",
     "정지",
+    "중지",
+    "취소",
+    "취소해",
+    "스톱",
     "стоп",
     "остановись",
     "хватит",
@@ -130,6 +139,16 @@ _STOP_WORDS = {_norm(w) for w in _STOP_WORDS}
 _POLITE = r"hey|ok|okay|please|freefall|s'il te plait|por favor|bitte|من فضلك"
 _LEAD = re.compile(rf"^(?:(?:{_POLITE})\s+)+")
 _TRAIL = re.compile(rf"(?:\s+(?:{_POLITE}))+$")
+
+
+# "스타폴, ..." and the ways a recogniser writes it.
+_NAME = re.compile(r"^\W*(?:(?:hey|헤이|야)\W+)?(?:스타\s*[폴볼펄홀팔풀]|star\s*fall)(?:[아야](?=\W|$))?(?!\w)\W*", re.I)
+
+
+def without_name(text: str) -> str | None:
+    """What follows Starfall's name at the start of `text`; None without it."""
+    m = _NAME.match(text)
+    return text[m.end():] if m else None
 
 
 def is_stop(text: str) -> bool:

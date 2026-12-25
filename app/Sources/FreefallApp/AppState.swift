@@ -200,18 +200,27 @@ final class AppState: ObservableObject {
             }
         }
     }
+    /// "haiku", "sonnet" or "opus"; "" leaves it to the Claude plan.
+    @Published var claudeModel = UserDefaults.standard.string(forKey: "starfall.claudeModel") ?? "" {
+        didSet { UserDefaults.standard.set(claudeModel, forKey: "starfall.claudeModel") }
+    }
+    /// A pulled Ollama model that can see the screen, for the widget's menu.
+    @Published var localModel: String?
+    /// Every pulled one that can, for Settings; the default first.
+    @Published var localModels: [String] = []
     @Published private(set) var claudeTicket: String?
     private var claudeTimeout: DispatchWorkItem?
 
-    private func clearClaude() {
+    func clearClaude() {
         claudeTimeout?.cancel()
         claudeTimeout = nil
         claudeTicket = nil
     }
 
     private func prepareClaude() -> String? {
+        guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return nil }  // Anthropic may be new
         guard claudeTicket == nil, effectiveMode == .background, forcedMode == nil,
-              disclosureAccepted, status == .connected, session != nil, !live else {
+              status == .connected, session != nil, !live else {
             subtitle = Caption(title: "Claude", text: sfText("Claude Code needs an idle background connection."), point: nil)
             return nil
         }
@@ -220,7 +229,7 @@ final class AppState: ObservableObject {
         let timeout = DispatchWorkItem { [weak self] in
             guard let self, self.claudeTicket == id else { return }
             self.stop()
-            self.subtitle = Caption(title: "Claude", text: sfText("Claude request expired. Check Terminal."), point: nil)
+            self.subtitle = Caption(title: "Claude", text: sfText("Claude did not finish within 5 minutes, so it was stopped."), point: nil)
         }
         claudeTimeout = timeout
         DispatchQueue.main.asyncAfter(deadline: .now() + 300, execute: timeout)
@@ -358,7 +367,7 @@ final class AppState: ObservableObject {
     /// "Play a test reply" (onboarding and Settings > Voice): one fixed line in
     /// the picked voice. No microphone, no brain. The cloud voice sends only
     /// this line to OpenAI, and only with its key saved; otherwise it plays on this Mac.
-    static let testReplyText = "Hi, I'm Freefall. Hold the talk keys and tell me what to do."
+    static let testReplyText = "Hi, I'm Starfall. Hold the talk keys and tell me what to do."
     var testVoice: SpeechEngine?
 
     func playTestReply(_ text: String = AppState.testReplyText) {
@@ -420,7 +429,7 @@ final class AppState: ObservableObject {
     }
     @Published var subtitle: Caption?
     private var actionPoint: CGPoint?
-    private var captionTask: String?
+    var captionTask: String?
     private var answered = false
     @Published var listening = false
     @Published var live = false
@@ -437,10 +446,19 @@ final class AppState: ObservableObject {
     @Published var liveProvider: String { didSet { defaults.set(liveProvider, forKey: "liveProvider") } }
     /// One line about the brain: who runs it, or what went wrong, in plain words.
     @Published var brainNote: String?
-    /// "Use my ChatGPT plan": is the user's Codex CLI there and signed in (category only).
+    /// Is the user signed in with ChatGPT, and as whom.
     @Published var chatgptSignIn: ChatGPTPlan.SignIn = .unchecked
+    @Published var chatgptAccount: String?
+    /// The models the ChatGPT account offers, for the widget's menu; kept so the first menu has them.
+    @Published var chatgptModels: [ChatGPTPlan.Model] = ChatGPTPlan.models(in: UserDefaults.standard.string(forKey: "chatgptModels") ?? "")
     /// Onboarding's "Signed in on this Mac": each agent CLI's own status check (category only).
     @Published var agentAccounts: [AgentCLI: AgentAccount] = [:]
+    /// Which AIs can be used now, for Settings > Models; replaced in tests.
+    lazy var lookForModels: () -> Void = { [weak self] in
+        guard let self else { return }
+        AssistantMenu.refresh(self)
+        self.checkAgentAccounts()
+    }
     /// The onboarding page a first run left off on (`OnboardingStep.key`), so a
     /// relaunch (macOS asks to quit and reopen after Screen Recording) resumes there.
     var onboardingResumeStep: String? {
@@ -478,21 +496,23 @@ final class AppState: ObservableObject {
     lazy var listOllamaModels: (@escaping ([String]) -> Void) -> Void = { [unowned self] done in
         AppState.pulledOllamaModels(baseURL: self.localBaseURL, done: done)
     }
-    /// `codex login status` into `chatgptSignIn`; replaced in tests (no process runs).
-    lazy var checkCodexSignIn: (@escaping () -> Void) -> Void = { [unowned self] done in
+    /// The sign-in's status into `chatgptSignIn`; replaced in tests (no process runs).
+    lazy var checkChatGPTSignIn: (@escaping () -> Void) -> Void = { [unowned self] done in
         self.checkChatGPTPlan(then: done)
     }
-    /// "Sign in with ChatGPT": where `codex login` stands.
+    /// "Continue with ChatGPT": where the sign-in stands.
     @Published var chatgptSigningIn: ChatGPTPlan.SignInProgress = .idle
     var cancelChatGPTSignIn: (() -> Void)?
-    /// Runs `codex login`; replaced in tests (no process, no browser). Calls
+    /// Runs the sign-in; replaced in tests (no process, no browser). Calls
     /// `page` with a sign-in link it printed and `done(exit code, timed out)`
     /// on the main queue; returns a cancel action.
-    lazy var runCodexLogin: (CodexLaunch, @escaping (URL) -> Void, @escaping (Int32?, Bool) -> Void) -> () -> Void
-        = { launch, page, done in AppState.codexLogin(launch, page: page, done: done) }
-    /// Where `codex` is and what it runs with; nil when it is not installed. Replaced in tests.
-    lazy var findCodex: () -> CodexLaunch? = { AppState.codexLaunch() }
-    /// Restart our brain so its Codex app-server reads a new sign-in; replaced in tests.
+    lazy var runChatGPTLogin: (ChatGPTLaunch, @escaping (URL) -> Void, @escaping (Int32?, Bool) -> Void) -> () -> Void
+        = { launch, page, done in AppState.chatGPTLogin(launch, page: page, done: done) }
+    /// What the sign-in runs with; nil in a build without a brain. Replaced in tests.
+    lazy var findChatGPT: () -> ChatGPTLaunch? = { AppState.chatGPTLaunch() }
+    /// Said once, after the first sign-in; replaced in tests.
+    var welcomeToChatGPTPlan: () -> Void = { AppState.planWelcome() }
+    /// Restart our brain so it uses a new sign-in; replaced in tests.
     lazy var restartBrainForNewSignIn: () -> Void = { [unowned self] in
         DispatchQueue.global().async { [self] in
             brain.stop()
@@ -668,13 +688,15 @@ final class AppState: ObservableObject {
 
     /// Who receives data: the model's company, the Live model's (only while
     /// Live is on), OpenAI when its key is saved (speech-to-text and the
-    /// safety check), and whoever the connected brain reported it uses.
+    /// safety check), whoever the connected brain reported it uses, and
+    /// Anthropic while Claude takes the widget's requests.
     func recipients(includeLive: Bool) -> [String] {
-        Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? LiveProviders.forApp(liveProvider) : nil,
+        let all = Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? LiveProviders.forApp(liveProvider) : nil,
                               openAIKey: KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localBaseURL,
                               voiceLocal: voiceStaysLocal, decider: deciderSpec,
                               brainSpecs: brainReportsSpecs,
                               baseURL: { self.brainBaseURL(vendor: $0) })
+        return claudeWidget && !all.contains("Anthropic") ? all + ["Anthropic"] : all
     }
 
     /// Where the Local (Ollama) model runs, as the brain will read it.
@@ -709,7 +731,7 @@ final class AppState: ObservableObject {
     }
 
     var disclosureText: String {
-        Disclosure.firstRun(recipients: shownRecipients, voiceLocal: voiceStaysLocal, memoryOn: companion.memoryEnabled)
+        Disclosure.firstRun(recipients: shownRecipients, voiceLocal: voiceStaysLocal, memoryOn: companion.memoryEnabled, words: sfText)
     }
 
     /// The app Private mode shares, nil when none is picked.
@@ -847,7 +869,7 @@ final class AppState: ObservableObject {
             return
         }
         guard let url = BrainLaunch.sessionURL(brainURL) else {
-            let why = "Enter a valid ws:// or wss:// address in Settings > Brain."
+            let why = "Enter a valid ws:// or wss:// address in Settings > Models > Brain."
             status = .unreachable(why)
             brainNote = why
             failPending(why)
@@ -857,7 +879,7 @@ final class AppState: ObservableObject {
         if firstLook, !OnboardingFlow.firstLookAllowed(autoStartBrain: autoStartBrain, brainURL: url.absoluteString,
                                                        sessionOpen: false) {
             status = .off
-            failPending("The first look needs Starfall to start its own brain on this Mac (Settings > Brain).")
+            failPending("The first look needs Starfall to start its own brain on this Mac (Settings > Models > Brain).")
             return
         }
         status = .connecting
@@ -1023,7 +1045,8 @@ final class AppState: ObservableObject {
         cfg.speechKey = { KeychainStore.read(account: "OPENAI_API_KEY") }
         // Push to talk's last path: Apple's speech, on this Mac only.
         cfg.onDeviceSpeech = AppleOnDeviceSpeech()
-        cfg.speechLocale = SpeechFallback.locale(voiceLanguage: voiceLanguage)
+        cfg.speechLocale = AppleSpeech.locale(voiceLanguage: voiceLanguage)
+        cfg.liveSpeech = speechModel == LocalSpeechModel.apple.id ? AppleSpeech.make() : nil
         if quietSessions || firstLook {
             cfg = Self.withoutCapture(cfg, drawOnScreen: !quietSessions)
         }
@@ -1109,8 +1132,28 @@ final class AppState: ObservableObject {
                         .activate(options: [])
                     return
                 }
+                if t.role == "stopped:" + id {  // the user said stop
+                    self.stopVoiceInput()
+                    self.overlay.model.set(state: .idle)
+                    return
+                }
+                if t.role == "unheard:" + id || t.role == "unnamed:" + id {
+                    self.clearClaude()
+                    self.overlay.model.set(state: .idle)
+                    if t.role == "unnamed:" + id, !self.toldAboutName {
+                        self.toldAboutName = true
+                        self.subtitle = Caption(title: "안내", text: sfText("Sound is playing. Say \"Starfall\" first."), point: nil)
+                    }
+                    self.resumeConversation(after: 0.1)
+                    return
+                }
+                if t.role == "progress:" + id {  // what Claude sees or does next
+                    self.subtitle = Caption(title: "진행", text: t.text, point: nil)
+                    return
+                }
                 if t.role == "answer:" + id {
                     self.clearClaude()
+                    self.resumeConversation(after: 0.3)
                     self.overlay.model.set(state: .idle)
                     self.subtitle = Caption(title: "답변", text: t.text, point: nil)
                     self.showAnswer(t.text)
@@ -1125,6 +1168,12 @@ final class AppState: ObservableObject {
             }
             self.subtitle = Caption(title: user ? (t.final == true ? "내 요청" : "듣는 중") : "답변",
                                     text: t.text, point: user ? nil : self.actionPoint)
+        }
+        s.events.heard = { [weak self] text in self?.lastRequest = text }
+        s.events.partial = { [weak self] words in
+            guard let self, self.listening, !words.isEmpty else { return }
+            if self.conversation { self.detector.updateCaption(words, live: true) }
+            self.subtitle = Caption(title: "듣는 중", text: String(words.suffix(220)), point: nil)
         }
         s.events.say = { [weak self] text in
             self?.answered = true
@@ -1142,6 +1191,12 @@ final class AppState: ObservableObject {
             self?.commandDone(c, out)
         }
         s.events.error = { [weak self] e in
+            if let self, self.conversation, e.code == "audio", e.message == "No speech heard" {
+                // A noise, or another app's sound: a conversation listens on.
+                self.overlay.model.set(state: .idle)
+                self.resumeConversation(after: 0.1)
+                return
+            }
             self?.clearClaude()
             self?.endConversation()
             if e.code == "insert" || e.code == "bad_event" { self?.insertFinished(ok: false, dryRun: false) }
@@ -1163,7 +1218,7 @@ final class AppState: ObservableObject {
         guard !t.isEmpty else { return }
         if claudeWidget && !replay && forcedMode == nil {
             guard let id = prepareClaude() else { return }
-            session?.queueClaude(t, ticket: id)
+            session?.queueClaude(t, ticket: id, model: claudeModel)
             draft = ""
             return
         }
@@ -1253,6 +1308,7 @@ final class AppState: ObservableObject {
         cfg.speech = nil  // silent: no spoken `say`, no Keychain read for a cloud voice
         cfg.speechKey = { nil }
         cfg.onDeviceSpeech = nil
+        cfg.liveSpeech = nil
         return cfg
     }
 
@@ -1501,19 +1557,71 @@ final class AppState: ObservableObject {
     /// Push to talk: hold ⌃Space. In Live mode the mic is already open.
     @Published private(set) var conversation = false
     private var detector = TurnDetector()
+    /// Speech, not just sound, is reaching the open microphone.
+    @Published private(set) var hearing = false
     private var resumeTurn: DispatchWorkItem?
+    // Listening while a request is worked on (AppState+Aside.swift).
+    var aside: Aside?
+    var asideRun = 0
+    var asideReading = false
+    var sentAt: Double?  // when the request under way was sent
+    var workActed = false  // it already did something on the screen
+    var lastRequest = ""
+    var nextRequest: String?
+    lazy var makeAside: () -> LiveSpeech? = { [weak self] in
+        self?.speechModel == LocalSpeechModel.apple.id ? AppleSpeech.make() : nil
+    }
+    var otherAudio: () -> Bool = { OtherAudio.playing }
+
+    /// The current request no longer counts: another takes its place.
+    func forgetWork() {
+        clearClaude()
+        captionTask = nil
+        sentAt = nil
+    }
 
     func beginConversation() {
         guard !listening, !live, !conversation, status == .connected, voiceKeptLocal else {
-            subtitle = Caption(title: "대화", text: "로컬 음성 모델과 연결 상태를 확인해 주세요.", point: nil)
+            subtitle = Caption(title: "대화", text: sfText(voiceKeptLocal ? "Checking the connection. Press again in a moment." : "Choose speech recognition on this Mac in Settings > Voice."), point: nil)
             return
         }
         conversation = true
+        toldAboutName = false
         startListening(automatic: true)
         if !listening { endConversation() }
     }
 
+    private var toldAboutName = false
+
+    /// A conversation listens again after each request, until the user ends it.
+    private func resumeConversation(after delay: Double) {
+        guard conversation else { return }
+        sentAt = nil
+        resumeTurn?.cancel()
+        let next = DispatchWorkItem { [weak self] in
+            guard let self, self.conversation, !self.listening, self.sentAt == nil else { return }
+            if self.asideSpeaking { return }  // goes on when the sentence is over
+            self.continueConversation()
+        }
+        resumeTurn = next
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: next)
+    }
+
+    func continueConversation() {
+        do {
+            guard conversation, !listening else { return }
+            endAside()
+            if takeNextRequest() { return }
+            guard self.voiceKeptLocal, self.status == .connected, self.overlay.model.confirm == nil,
+                  self.captionTask == nil, self.claudeTicket == nil else { self.endConversation(); return }
+            self.startListening(automatic: true)
+            if !self.listening { self.endConversation() }
+        }
+    }
+
     func endConversation() {
+        endAside()
+        (asideReading, sentAt, nextRequest, lastRequest) = (false, nil, nil, "")
         guard conversation else { return }
         conversation = false
         resumeTurn?.cancel()
@@ -1532,12 +1640,9 @@ final class AppState: ObservableObject {
         var data = c
         switch detector.feed(c) {
         case .wait: return
-        case .timeout:
-            endConversation()
-            subtitle = Caption(title: "대화 종료", text: "시간이 지나 마이크를 껐어요.", point: nil)
-            return
         case .begin(let lead):
             subtitle = nil
+            hearing = true
             session?.beginTalk()
             data = lead
         case .append: break
@@ -1547,6 +1652,58 @@ final class AppState: ObservableObject {
         }
         audioSeq &+= 1
         session?.sendAudio(data, seq: audioSeq)
+    }
+
+    /// Something Esc twice can stop: an open microphone or a request at work.
+    var canStop: Bool { listening || live || conversation || claudeTicket != nil || menuBarActivity.isActive }
+
+    private var escapes = KillSwitch()
+
+    /// Esc from the shortcut that is held only while `canStop`. The input tap
+    /// sees no keys without Input Monitoring; this needs no permission. One
+    /// Esc goes on to the app in front (`passOn`), but only once no second one
+    /// followed: Esc twice is Starfall's alone, and must not also stop what
+    /// that app is doing.
+    func escapeKey(passOn: @escaping () -> Void) {
+        session?.stopSpeaking()
+        passingOn?.cancel()
+        passingOn = nil
+        if escapes.onEscape(at: audioClock()) { stop(); return }
+        let later = DispatchWorkItem { [weak self] in
+            self?.passingOn = nil
+            passOn()
+        }
+        passingOn = later
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.escapePause, execute: later)
+    }
+
+    /// How long one Esc waits for a second.
+    static let escapePause = 0.4
+    private var passingOn: DispatchWorkItem?
+
+    private var talkKeyAt: Double?
+    /// A press shorter than this opens a conversation; a longer one is push to talk.
+    static let talkTap = 0.4
+
+    /// The talk shortcut. Tapped, it works as the widget's microphone: a
+    /// conversation opens, or what is going on stops. Held, it is push to talk.
+    func talkKeyDown() {
+        talkKeyAt = nil
+        if conversation || listening || live || claudeTicket != nil { stop(); return }
+        startListening()
+        if listening { talkKeyAt = audioClock() }
+    }
+
+    func talkKeyUp() {
+        guard let since = talkKeyAt else { return }
+        talkKeyAt = nil
+        guard listening, !conversation else { return }
+        guard audioClock() - since < Self.talkTap, voiceKeptLocal, status == .connected else { stopListening(); return }
+        endAudioCapture()
+        mic.stop()
+        listening = false
+        session?.discardTalk()
+        beginConversation()
     }
 
     func startListening(automatic: Bool = false) {
@@ -1573,6 +1730,7 @@ final class AppState: ObservableObject {
             try mic.start()
             actionPoint = nil
             if !automatic || subtitle?.title != "답변" { subtitle = nil }
+            hearing = !automatic
             listening = true
             overlay.model.set(state: .listening)
         } catch {
@@ -1588,13 +1746,22 @@ final class AppState: ObservableObject {
         endAudioCapture()
         listening = false
         if claudeWidget {
-            endConversation()
-            guard let id = prepareClaude() else { session?.discardTalk(); return }
-            session?.endAudio(claudeTicket: id)
+            guard let id = prepareClaude() else { endConversation(); session?.discardTalk(); return }
+            session?.endAudio(claudeTicket: id, named: conversation && otherAudio(), model: claudeModel)
+            workBegan()
             return
         }
-        session?.endAudio()
+        session?.endAudio(named: conversation && otherAudio())
         overlay.model.set(state: .thinking)
+        workBegan()
+    }
+
+    /// A spoken request is on its way: a conversation hears what follows it.
+    private func workBegan() {
+        guard conversation else { return }
+        lastRequest = ""
+        (sentAt, workActed) = (audioClock(), false)
+        listenAside()
     }
 
     // MARK: - Companion: microphone, answer, memory
@@ -1724,22 +1891,12 @@ final class AppState: ObservableObject {
         if captionTask == t.task_id && ["done","stopped","failed","cancelled"].contains(t.state) {
             captionTask = nil
             if conversation {
-                if t.state == "done" {
-                    let next = DispatchWorkItem { [weak self] in
-                        guard let self, self.conversation, self.voiceKeptLocal,
-                              self.status == .connected, self.overlay.model.confirm == nil,
-                              self.captionTask == nil else { self?.endConversation(); return }
-                        self.startListening(automatic: true)
-                        if !self.listening { self.endConversation() }
-                    }
-                    resumeTurn = next
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.9, execute: next)
-                } else { endConversation() }
+                if t.state == "done" || t.state == "failed" { resumeConversation(after: 0.9) } else { endConversation() }
             }
             if t.state != "done" || !answered {
                 let ok = t.state == "done"
                 subtitle = Caption(title: ok ? "답변" : "작업 중단",
-                                   text: t.notes?.last ?? (ok ? "작업이 끝났어요." : "완료하지 못했어요."),
+                                   text: t.notes?.last ?? sfText(ok ? "The task is done." : "The task was not finished."),
                                    point: actionPoint)
             }
         }
@@ -1754,6 +1911,7 @@ final class AppState: ObservableObject {
     }
 
     func commandDone(_ c: WireCommand, _ out: ExecOutcome) {
+        workActed = true
         if out.ok {
             if let point = out.cursor { actionPoint = point }
             else if let pid = session?.executor.lastPID, c.line.hasPrefix("open ") || actionPoint == nil,
