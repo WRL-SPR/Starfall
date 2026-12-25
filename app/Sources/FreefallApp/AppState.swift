@@ -189,6 +189,9 @@ final class AppState: ObservableObject {
         }
     }
     @Published var showBuddy: Bool { didSet { defaults.set(showBuddy, forKey: "showBuddy"); overlay.model.visible = showBuddy } }
+    @Published var showWidget = UserDefaults.standard.object(forKey: "starfall.showWidget") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showWidget, forKey: "starfall.showWidget") }
+    }
     @Published var widgetDock: WidgetDock {
         didSet { defaults.set(widgetDock.rawValue, forKey: "starfall.widgetDock") }
     }

@@ -84,6 +84,7 @@ struct SettingsView: View {
                     }
                     Text("Careful waits for the screen to settle after every step.").font(T.callout).foregroundStyle(P.ink2)
                 }
+                Toggle("대기 중 위젯 표시", isOn: $state.showWidget)
                 Picker("위젯 위치", selection: $state.widgetDock) {
                     ForEach(WidgetDock.allCases, id: \.self) { position in
                         Text(position.rawValue).tag(position)

@@ -11,7 +11,7 @@ enum WidgetDock: String, CaseIterable {
     func rect(in frame: CGRect, expanded: Bool) -> CGRect {
         let margin: CGFloat = 12
         let width = min(expanded ? 492 : 250, frame.width - 2 * margin)
-        let height: CGFloat = 68
+        let height: CGFloat = 58
         let x, y: CGFloat
         switch self {
         case .topLeft, .left, .bottomLeft: x = frame.minX + margin
@@ -38,6 +38,7 @@ private final class OrbPanel: NSPanel {
     var typeText: (() -> Void)?
     var closeText: (() -> Void)?
     override func cancelOperation(_ sender: Any?) { closeText?() }
+    var hideWidget: (() -> Void)?
     var tapped: (() -> Void)?
     private var start: CGPoint?
     private var dragging = false
@@ -51,17 +52,18 @@ private final class OrbPanel: NSPanel {
         }
         switch event.type {
         case .leftMouseDown:
-            start = NSEvent.mouseLocation
+            start = convertPoint(toScreen: event.locationInWindow)
             dragging = false
         case .leftMouseDragged, .leftMouseUp:
             guard let start else { return }
-            let p = NSEvent.mouseLocation
+            let p = convertPoint(toScreen: event.locationInWindow)
             let dx = p.x - start.x, dy = p.y - start.y
             if hypot(dx, dy) >= 5 { dragging = true }
             if event.type == .leftMouseUp {
                 self.start = nil
-                if !dragging && abs(start.y - frame.midY) <= 23 {
+                if !dragging && abs(start.y - frame.midY) <= 20 {
                     let dx = start.x - frame.midX
+                    if dx >= -113 && dx < -85 { hideWidget?(); return }
                     if dx < 67 && dx > -116 { typeText?() }
                     if dx >= 67 && dx < 120 { tapped?() }
                 }
@@ -73,12 +75,21 @@ private final class OrbPanel: NSPanel {
 
 /// Keep the compact control independent of pointer and per-frame pose updates.
 final class VoiceWidget {
-    private let panel = OrbPanel(contentRect: NSRect(x: 0, y: 0, width: 250, height: 68),
+    private let panel = OrbPanel(contentRect: NSRect(x: 0, y: 0, width: 250, height: 58),
                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private var updates: AnyCancellable?
     private let state: AppState
     private let presentation = ComposerState()
     private var layoutUpdates = Set<AnyCancellable>()
+    private func updateVisibility() {
+        if state.showWidget || presentation.icon != "mic.fill" {
+            if !panel.isVisible { place(); panel.orderFrontRegardless() }
+        } else {
+            closeEditor()
+            presentation.hover = false
+            panel.orderOut(nil)
+        }
+    }
     private func place() {
         guard let frame = NSScreen.screens.first?.visibleFrame else { return }
         panel.setFrame(state.widgetDock.rect(in: frame, expanded: panel.editing), display: true)
@@ -136,6 +147,12 @@ final class VoiceWidget {
 
     init(_ state: AppState) {
         self.state = state
+        panel.acceptsMouseMovedEvents = true
+        panel.hideWidget = { [weak self] in
+            guard let self, self.presentation.icon == "mic.fill" else { return }
+            self.state.showWidget = false
+        }
+        state.$showWidget.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.updateVisibility() }.store(in: &layoutUpdates)
         panel.level = .floating
         panel.backgroundColor = .clear
         panel.isOpaque = false
@@ -164,6 +181,7 @@ final class VoiceWidget {
                     busy ? "stop.fill" : "mic.fill"
                 self.presentation.icon = icon
                 self.presentation.title = title
+                self.updateVisibility()
                 self.panel.typeText = { [weak self] in if !busy { self?.edit() } }
                 if self.panel.editing && (busy || listening || confirming || live) { self.closeEditor() }
             }
@@ -191,11 +209,12 @@ final class VoiceWidget {
         card.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         subtitles = state.$subtitle.receive(on: DispatchQueue.main).sink { [weak self] in self?.display($0) }
         place()
-        panel.orderFrontRegardless()
+        updateVisibility()
     }
 }
 
 private final class ComposerState: ObservableObject {
+    @Published var hover = false
     @Published var editing = false
     @Published var icon = "mic.fill"
     @Published var title = "말하기"
@@ -216,9 +235,20 @@ private struct ConversationBar: View {
     }
     var body: some View {
         HStack(spacing: 6) {
+            if ui.hover && ui.icon == "mic.fill" {
+                Button { state.showWidget = false } label: {
+                    Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 19, height: 19)
+                        .background(LinearGradient(colors: [.cyan, .indigo], startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
+                        .overlay(Circle().strokeBorder(.white.opacity(0.45), lineWidth: 0.7))
+                        .frame(width: 28, height: 32).contentShape(Rectangle())
+                }.accessibilityLabel("위젯 숨기기").help("위젯 숨기기")
+                 .transition(.opacity.combined(with: .scale(scale: 0.8)))
+            }
             if state.listening || state.live {
                 ListeningStar(model: state.overlay.model)
-                    .frame(width: 38, height: 44)
+                    .frame(width: 38, height: 38)
                     .transition(.opacity.combined(with: .scale(scale: 0.65)))
             }
             Group {
@@ -241,13 +271,19 @@ private struct ConversationBar: View {
                 Group {
                     if ui.icon == "waveform" { ListeningBars(model: state.overlay.model) }
                     else { Image(systemName: ui.icon).font(.system(size: 18, weight: .medium)) }
-                }.frame(width: 38,height: 44).contentShape(Rectangle())
+                }.frame(width: 38,height: 38).contentShape(Rectangle())
             }.disabled(state.live || ui.icon == "hand.raised.fill")
              .accessibilityLabel(ui.title).help(ui.icon == "mic.fill" ? "연속 대화 시작" : "중지")
         }
         .animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .spring(duration: 0.26, bounce: 0.18), value: state.listening)
-        .buttonStyle(.plain).padding(.leading, 16).padding(.trailing, 7).frame(maxWidth: .infinity).frame(height: 50)
-        .modifier(BarGlass()).padding(.horizontal, 8).frame(height: 68)
+        .buttonStyle(.plain).padding(.leading, ui.hover && ui.icon == "mic.fill" ? 4 : 16).padding(.trailing, 7).frame(maxWidth: .infinity).frame(height: 40)
+        .modifier(BarGlass())
+        .contentShape(Capsule())
+        .onHover { over in
+            withAnimation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .easeOut(duration: 0.14)) {
+                ui.hover = over
+            }
+        }.padding(.horizontal, 8).frame(height: 58)
     }
 }
 
@@ -288,7 +324,7 @@ private struct ListeningStar: View {
             StarfallSpark().fill(.white).frame(width: 19, height: 25)
                 .scaleEffect(1 + motion * 0.22)
                 .shadow(color: .white.opacity(0.45 + energy * 0.55), radius: 2)
-        }.frame(width: 38, height: 44).accessibilityHidden(true)
+        }.frame(width: 38, height: 38).accessibilityHidden(true)
     }
 }
 

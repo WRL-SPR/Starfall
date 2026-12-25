@@ -368,6 +368,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     /// Right-click (or Control-click) on the menu-bar icon.
+    @objc func toggleWidget() { state.showWidget.toggle() }
+
     func statusMenu() -> NSMenu {
         let m = NSMenu()
         m.autoenablesItems = false
@@ -384,6 +386,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
             m.addItem(.separator())
         }
+        let widget = NSMenuItem(title: state.showWidget ? "위젯 숨기기" : "위젯 표시", action: #selector(toggleWidget), keyEquivalent: "")
+        widget.target = self
+        m.addItem(widget)
         let settings = NSMenuItem(title: "Settings…", action: #selector(openSettingsWindow), keyEquivalent: ",")
         settings.target = self
         m.addItem(settings)
