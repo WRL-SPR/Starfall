@@ -2,7 +2,7 @@
 # Keep rollback copies out of Launch Services. No installed files are modified.
 set -euo pipefail
 umask 077
-src=/Applications/Starfall.app
+src=/Applications/Starfall/Starfall.app
 out="${1:?Pass a directory for Starfall zip backups}"
 test "$(plutil -extract CFBundleIdentifier raw "$src/Contents/Info.plist")" = local.starfall.desktop
 codesign --verify --deep --strict "$src"
