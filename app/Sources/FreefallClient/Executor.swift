@@ -903,7 +903,7 @@ public final class Executor {
     /// refuse with `ax_focus_failed` instead, so the brain checks the line
     /// the normal way before it is sent again.
     public func executeElement(_ cmd: Command, node: AXNode, expected: ElementSnapshot, mapping: Mapping?,
-                               axOnly: Bool = false, confirmed: Bool = false) -> ExecOutcome {
+                               axOnly: Bool = false, confirmed: Bool = false, opened: ProcessIdentity? = nil) -> ExecOutcome {
         injected.begin()
         defer { injected.end() }
         let selection = selectedAll
@@ -912,7 +912,11 @@ public final class Executor {
             ExecOutcome(ok: false, error: why, via: "none", observed: detail.map { ["detail": $0] } ?? [:])
         }
         if mode == .guide && !cmd.isGuideSafe { return fail(Self.guideRefusal) }
-        guard let name = targetApp, let pid = Apps.find(name)?.processIdentifier else { return fail("no_target_app") }
+        let pid: pid_t
+        if let name = targetApp, let fixed = Apps.find(name)?.processIdentifier { pid = fixed }
+        else if targetApp == nil, mode == .background, axOnly, let opened,
+                opened.pid == lastPID, launchingPath == nil, targetAlive(opened) { pid = opened.pid }
+        else { return fail("no_target_app") }
         guard expected.pid == pid, node.pid == pid else { return fail("off_target_element") }
         let now = ElementReader.snapshot(node)
         if let why = ElementCheck.changed(expected, now) { return fail("stale_target", why) }

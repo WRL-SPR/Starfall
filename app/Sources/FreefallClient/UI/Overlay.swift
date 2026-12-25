@@ -143,8 +143,8 @@ struct OverlayRootView: View {
             }
             if let r = model.ripple {
                 let k = max(0, (pose.time - r.time) / 0.6)
-                Circle().stroke(Theme.Palette.canopy, lineWidth: 2)
-                    .frame(width: 26, height: 26)
+                StarfallSpark().stroke(Theme.Palette.canopyHi, lineWidth: 1.6)
+                    .frame(width: 24, height: 32)
                     .scaleEffect(0.4 + 1.2 * k)
                     .opacity(max(0, 0.7 * (1 - k)))
                     .position(local(r.point))
@@ -153,8 +153,8 @@ struct OverlayRootView: View {
             if model.visible && onThisScreen {
                 BuddyView(state: model.state, micLevel: model.micLevel, time: pose.time, breath: pose.breath,
                           burst: model.burstStart.map { pose.time - $0 })
-                    .scaleEffect(pose.scale, anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
-                    .rotationEffect(.degrees(pose.tilt), anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
+                    .scaleEffect(1.22 * pose.scale, anchor: UnitPoint(x: 3.0 / 28, y: 3.0 / 28))
+                    .rotationEffect(.degrees(pose.tilt * 0.35), anchor: UnitPoint(x: 3.0 / 28, y: 3.0 / 28))
                     .position(x: tip.x - 3 + 14 + pose.shake, y: tip.y - 3 + 14)
                     .allowsHitTesting(false)
                 if let b = model.bubble {

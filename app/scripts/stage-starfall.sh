@@ -15,9 +15,9 @@ fi
 cp app/Resources/Starfall-Info.plist "$dest/Contents/Info.plist"
 cp app/Resources/Starfall.icns "$dest/Contents/Resources/AppIcon.icns"
 cp LICENSE "$dest/Contents/Resources/Freefall-LICENSE.txt"
-for f in app_status.py brain/loop.py brain/prompt.py server/session.py server/dispatch.py; do
+for f in app_status.py instant.py brain/loop.py brain/prompt.py server/session.py server/dispatch.py; do
  cp "src/freefall/$f" "$dest/Contents/Resources/brain/python/lib/python3.13/site-packages/freefall/$f"
 done
 # The upstream embedded runtime ships unchecked precompiled modules.
 runtime="$dest/Contents/Resources/brain/python"
-"$runtime/bin/python3" -m compileall -f -q --invalidation-mode checked-hash "$runtime/lib/python3.13/site-packages/freefall/"{app_status.py,brain/loop.py,brain/prompt.py,server/session.py,server/dispatch.py}
+"$runtime/bin/python3" -m compileall -f -q --invalidation-mode checked-hash "$runtime/lib/python3.13/site-packages/freefall/"{app_status.py,instant.py,brain/loop.py,brain/prompt.py,server/session.py,server/dispatch.py}

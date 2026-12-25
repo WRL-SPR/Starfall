@@ -915,9 +915,12 @@ class Session:
             case "ax.result":
                 self.resolve(d["query_id"], d)
             case "ax.elements":
-                # Only from a client bound to one target app: its tables hold
-                # that app's elements and nothing else (PROTOCOL.md).
-                if not self.target_app or self.local:
+                # In screen mode only the paired Mac client can supply controls,
+                # and only while a user task owns the turn. Ignore late frames.
+                if self.opened_controls():
+                    if self.current not in self.user_tasks or self.frames_held is not None:
+                        return
+                elif not self.target_app or self.local:
                     raise ValueError("element tables need a client with a target app")
                 self.elements.receive(d)
             case "task.activate" | "task.dismiss" | "task.finish":
@@ -1015,6 +1018,10 @@ class Session:
         """Frames show only the target app's windows (Private mode)."""
         return bool(self.target_app) and self.capture_mode == "app" and not self.local
 
+    def opened_controls(self):
+        return (self.owner and not self.local and self.mode == "background"
+                and self.platform == "macos" and self.capture_mode == "screen" and not self.target_app)
+
     def pointer(self):
         """The pointer lane, only for a remote client capturing one target app
         (Private mode). Screen capture and local sessions never get one.
@@ -1049,7 +1056,7 @@ class Session:
             gate=WireGate(self, decision),
             printer=lambda _: None,
             pointer=None if guide else self.pointer(),  # the pointer lane clicks: never in Guide
-            elements=self.elements if self.target_app and not self.local else None,
+            elements=self.elements if (self.target_app and not self.local) or (planning and self.opened_controls()) else None,
             app_notes=AppNotes.in_data_dir(cfg.data_dir) if self.app_notes and getattr(cfg, "data_dir", "") else None,
             telemetry=self.telemetry,
             frames_held=lambda: self.frames_held,
@@ -1085,6 +1092,11 @@ class Session:
         state_hint = {k: v for k, v in self.state.items() if k not in ("ax_focus", "drive_consent")}
         if state_hint:
             b.hints.append("Client state (untrusted): " + json.dumps(state_hint)[:1024])
+        if planning and self.opened_controls():
+            b.hints.append("After opening an app, use its numbered controls even if another window covers it. "
+                           "Prefer press #N or type #N. Do not drag obscuring windows or guess coordinates. "
+                           "In Calculator use the individual numbered digit, operation and equals buttons, "
+                           "then verify the result on the updated display. Never input the entire expression as text.")
         if planning and self.memory:
             hint = memory_hint(self.memory)
             b.hints.append(hint)
@@ -1175,6 +1187,8 @@ class Session:
             raise DryRunOnly()
         previous = self.mode
         self.mode = mode or self.mode
+        if self.opened_controls():
+            self.elements.clear()
         try:
             b = self.brain(provider, decider, planning=True, model=NoModel() if routine else None)
         except Exception:

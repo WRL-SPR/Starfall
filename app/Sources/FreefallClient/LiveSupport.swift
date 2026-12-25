@@ -53,15 +53,21 @@ public enum AXSearch {
 
     /// The walk behind `elements` and the element table (`ElementReader`):
     /// each listed element with its AX handle.
-    static func collect(of a: NSRunningApplication?, mapping: Mapping?, limit: Int, maxNodes: Int) -> (String?, [(AXNode, AXElementInfo)]) {
+    static func collect(of a: NSRunningApplication?, mapping: Mapping?, limit: Int, maxNodes: Int, primaryOnly: Bool = false) -> (String?, [(AXNode, AXElementInfo)]) {
         guard let a, let m = mapping else { return (nil, []) }
         let root = AXNode.application(pid: a.processIdentifier)
         var out: [(AXNode, AXElementInfo)] = []
-        let windows = root.allWindows
+        let windows: [AXNode]
+        if primaryOnly {
+            AXUIElementSetMessagingTimeout(root.element, 0.15)
+            guard let main = root.node(kAXFocusedWindowAttribute) ?? root.node(kAXMainWindowAttribute) ?? root.windows.first,
+                  main.pid == a.processIdentifier else { return (nil, []) }
+            windows = [main]
+        } else { windows = root.allWindows }
         // Open menus, popovers, sheets and dialogs are walked first, so the
         // node and element caps never cut them for controls behind them.
         // Only this app's tree: the same root, the same secure-field rule.
-        let transient = transientRoots(root, windows: windows)
+        let transient = primaryOnly ? [] : transientRoots(root, windows: windows)
         // Each node with the nearest named ancestor and the dialog text it
         // inherits (ElementContext), for the brain's safety gate, and the
         // open container it sits in (`layer`).
@@ -94,7 +100,8 @@ public enum AXSearch {
                 let id = n.identifier
                 let placeholder = n.string("AXPlaceholderValue") ?? ""
                 let help = String((n.string(kAXHelpAttribute) ?? "").prefix(ElementContext.nameLimit))
-                let value = String((n.value ?? "").prefix(120))
+                let value = primaryOnly && !(role == "AXStaticText" && a.bundleIdentifier == "com.apple.calculator")
+                    ? "" : String((n.value ?? "").prefix(120))
                 let named = !(title.isEmpty && label.isEmpty && id.isEmpty && placeholder.isEmpty && value.isEmpty)
                 if named || ElementContext.listsUnnamed(pressable: AXNode.pressRoles.contains(role), help: help, ancestor: ancestor) {
                     let unnamed = title.isEmpty && label.isEmpty && placeholder.isEmpty && help.isEmpty && id.isEmpty

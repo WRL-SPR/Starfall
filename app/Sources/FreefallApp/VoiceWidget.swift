@@ -5,6 +5,11 @@ import SwiftUI
 
 private final class OrbPanel: NSPanel {
     var editing = false
+    override func animationResizeTime(_ newFrame: NSRect) -> TimeInterval { 0.21 }
+    override func resignKey() {
+        super.resignKey()
+        if editing { closeText?() }
+    }
     override var canBecomeKey: Bool { editing }
     var typeText: (() -> Void)?
     var closeText: (() -> Void)?
@@ -39,12 +44,12 @@ private final class OrbPanel: NSPanel {
             if event.type == .leftMouseUp {
                 self.start = nil
                 if dragging {
-                    saveFrame(usingName: "StarfallConversationBar")
+                    saveFrame(usingName: "StarfallComposer")
                     moved?()
                 } else if abs(start.y - frame.midY) <= 23 {
                     let dx = start.x - frame.midX
-                    if dx < 20 && dx > -27 { typeText?() }
-                    if dx > 20 && dx < 75 { tapped?() }
+                    if dx < 67 && dx > -71 { typeText?() }
+                    if dx >= 67 && dx < 120 { tapped?() }
                 }
             }
         default: super.sendEvent(event)
@@ -54,19 +59,22 @@ private final class OrbPanel: NSPanel {
 
 /// Keep the compact control independent of pointer and per-frame pose updates.
 final class VoiceWidget {
-    private let panel = OrbPanel(contentRect: NSRect(x: 0, y: 0, width: 168, height: 68),
+    private let panel = OrbPanel(contentRect: NSRect(x: 0, y: 0, width: 250, height: 68),
                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private var updates: AnyCancellable?
     private let state: AppState
-    private var compact: NSView?
+    private let presentation = ComposerState()
     private var home: CGRect = .zero
+    private func resize(_ frame: CGRect) {
+        panel.setFrame(frame, display: true, animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    }
     private func closeEditor() {
         guard panel.editing else { return }
-        panel.resignKey()
         panel.editing = false
-        panel.contentView = compact
-        panel.setFrame(home, display: true)
-        panel.setFrameAutosaveName("StarfallConversationBar")
+        presentation.editing = false
+        panel.resignKey()
+        resize(home)
+        panel.setFrameAutosaveName("StarfallComposer")
     }
     private func edit() {
         guard !panel.editing, !state.live, !state.listening, state.overlay.model.confirm == nil,
@@ -75,12 +83,11 @@ final class VoiceWidget {
         card.orderOut(nil)
         panel.setFrameAutosaveName("")
         panel.editing = true
-        let w = min(460, frame.width - 20)
+        let w = min(492, frame.width - 20)
         let x = max(frame.minX, min(home.midX - w/2, frame.maxX - w))
-        let editor = PromptBar(state: state, width: w, close: { [weak self] in self?.closeEditor() })
-        panel.contentView = NSHostingView(rootView: editor)
-        panel.setFrame(CGRect(x: x, y: home.minY, width: w, height: 68), display: true)
+        resize(CGRect(x: x, y: home.minY, width: w, height: 68))
         panel.makeKeyAndOrderFront(nil)
+        presentation.editing = true
     }
     private var subtitles: AnyCancellable?
     private var expiry: DispatchWorkItem?
@@ -125,10 +132,10 @@ final class VoiceWidget {
         panel.sharingType = .none
         panel.isMovableByWindowBackground = false
         if let screen = NSScreen.main {
-            panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.midX - 84, y: screen.visibleFrame.minY + 14))
+            panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.midX - 125, y: screen.visibleFrame.minY + 14))
         }
-        panel.setFrameAutosaveName("StarfallConversationBar")
-        panel.setFrameUsingName("StarfallConversationBar")
+        panel.setFrameAutosaveName("StarfallComposer")
+        panel.setFrameUsingName("StarfallComposer")
         panel.closeText = { [weak self] in self?.closeEditor() }
         panel.moved = { [weak self] in
             guard let self, self.card.isVisible, self.state.subtitle?.point == nil else { return }
@@ -144,20 +151,25 @@ final class VoiceWidget {
                     busy ? "처리 중" : phase == .error ? "다시 시도" : "음성 명령"
                 let icon = confirming ? "hand.raised.fill" : listening || live ? "waveform" :
                     busy ? "stop.fill" : "mic.fill"
-                let view = VoiceControl(model: self.state.overlay.model, title: title, icon: icon, active: listening || live,
-                                        locked: confirming || live) { [weak self] in
-                    guard let self, self.state.overlay.model.confirm == nil, !self.state.live else { return }
-                    if self.state.conversation { self.state.stop() }
-                    else if self.state.listening { self.state.stopListening() }
-                    else if busy { self.state.stop() }
-                    else { self.state.beginConversation() }
-                }
+                self.presentation.icon = icon
+                self.presentation.title = title
                 self.panel.typeText = { [weak self] in if !busy { self?.edit() } }
-                self.panel.tapped = view.action
                 if self.panel.editing && (busy || listening || confirming || live) { self.closeEditor() }
-                self.compact = NSHostingView(rootView: ConversationBar(control: view, edit: self.panel.typeText!))
-                if !self.panel.editing { self.panel.contentView = self.compact }
             }
+        panel.tapped = { [weak self] in
+            guard let self, self.state.overlay.model.confirm == nil, !self.state.live else { return }
+            self.closeEditor()
+            if self.state.conversation { self.state.stop() }
+            else if self.state.listening { self.state.stopListening() }
+            else if self.presentation.icon == "stop.fill" { self.state.stop() }
+            else { self.state.beginConversation() }
+        }
+        let bar = ConversationBar(state: state, ui: presentation, close: { [weak self] in self?.closeEditor() },
+                                  edit: { [weak self] in self?.panel.typeText?() },
+                                  mic: { [weak self] in self?.panel.tapped?() })
+        let host = NSHostingView(rootView: bar)
+        host.sizingOptions = []
+        panel.contentView = host
         card.backgroundColor = .clear
         card.isOpaque = false
         card.level = .floating
@@ -171,29 +183,55 @@ final class VoiceWidget {
     }
 }
 
-private struct PromptBar: View {
+private final class ComposerState: ObservableObject {
+    @Published var editing = false
+    @Published var icon = "mic.fill"
+    @Published var title = "말하기"
+}
+
+private struct ConversationBar: View {
     @ObservedObject var state: AppState
-    let width: CGFloat
+    @ObservedObject var ui: ComposerState
     let close: () -> Void
+    let edit: () -> Void
+    let mic: () -> Void
     @FocusState private var focused: Bool
     private func submit() {
-        guard state.overlay.model.confirm == nil, !state.listening, !state.live,
+        guard ui.editing, state.overlay.model.confirm == nil, !state.listening, !state.live,
               !state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         state.ask(state.draft)
         if state.draft.isEmpty { close() }
     }
     var body: some View {
-        HStack(spacing: 12) {
-            Button(action: close) { Image(systemName: "chevron.backward") }.help("접기 · Esc")
-            TextField("무엇을 도와드릴까요?", text: $state.draft)
-                .textFieldStyle(.plain).font(.system(size: 16)).focused($focused).onSubmit(submit)
-                .onAppear { DispatchQueue.main.async { focused = true } }
-            Button(action: submit) {
-                Image(systemName: "arrow.up.circle.fill").font(.system(size: 27))
-                    .foregroundStyle(state.draft.isEmpty ? Color.secondary : Color.accentColor)
-            }.help("보내기 · Return")
-        }.buttonStyle(.plain).padding(.horizontal, 16).frame(width: width-16, height: 50)
-         .modifier(BarGlass()).frame(width: width, height: 68)
+        HStack(spacing: 6) {
+            StarfallEmblem(model: state.overlay.model, listening: state.listening || state.live)
+                .frame(width: 38, height: 44).help("Starfall · 끌어서 이동")
+            Group {
+                if ui.editing {
+                    TextField("무엇을 도와드릴까요?", text: $state.draft)
+                        .textFieldStyle(.plain).focused($focused).onSubmit(submit)
+                        .onAppear { DispatchQueue.main.async { focused = true } }
+                } else {
+                    Button(action: edit) {
+                        Text(verbatim: ui.icon == "mic.fill" ? (state.draft.isEmpty ? "무엇을 도와드릴까요?" : state.draft) : ui.title)
+                            .lineLimit(1).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    }.help("클릭하여 입력")
+                }
+            }.font(.system(size: ui.editing ? 16 : 13)).frame(maxWidth: .infinity, alignment: .leading)
+            if ui.editing && !state.draft.isEmpty {
+                Button(action: submit) { Image(systemName: "arrow.up.circle.fill").font(.system(size: 24)).foregroundStyle(Color.accentColor) }.help("보내기")
+            }
+            Button(action: mic) {
+                Group {
+                    if ui.icon == "waveform" { ListeningBars(model: state.overlay.model) }
+                    else { Image(systemName: ui.icon).font(.system(size: 18, weight: .medium)) }
+                }.frame(width: 38,height: 44).contentShape(Rectangle())
+            }.disabled(state.live || ui.icon == "hand.raised.fill")
+             .accessibilityLabel(ui.title).help(ui.icon == "mic.fill" ? "연속 대화 시작" : "중지")
+        }
+        .buttonStyle(.plain).padding(.horizontal, 7).frame(maxWidth: .infinity).frame(height: 50)
+        .modifier(BarGlass()).padding(.horizontal, 8).frame(height: 68)
     }
 }
 
@@ -226,42 +264,6 @@ private struct ListeningStar: View {
             .scaleEffect(reduceMotion ? 1.1 : 1.06 + 0.16 * model.micLevel)
             .shadow(color: .cyan.opacity(0.18 + model.micLevel * 0.55), radius: 5)
             .offset(x: -1, y: -1)
-    }
-}
-
-private struct ConversationBar: View {
-    let control: VoiceControl
-    let edit: () -> Void
-    var body: some View {
-        HStack(spacing: 0) {
-            StarfallEmblem(model: control.model, listening: control.active)
-                .frame(width: 46, height: 46).help("Starfall · 드래그하여 이동")
-            Capsule().fill(.primary.opacity(0.18)).frame(width: 1, height: 18)
-            Button(action: edit) {
-                Image(systemName: "keyboard").font(.system(size: 19, weight: .medium))
-                    .frame(width: 49, height: 46).contentShape(Rectangle())
-            }.buttonStyle(.plain).help("키보드로 입력").accessibilityLabel("키보드로 입력")
-            Capsule().fill(.primary.opacity(0.2)).frame(width: 1, height: 17)
-            control
-        }.frame(width: 152,height: 50).modifier(BarGlass()).frame(width: 168,height: 68)
-    }
-}
-
-private struct VoiceControl: View {
-    let model: BuddyModel
-    let title: String
-    let icon: String
-    let active: Bool
-    let locked: Bool
-    let action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            Group {
-                if icon == "waveform" { ListeningBars(model: model) }
-                else { Image(systemName: icon).font(.system(size: 19, weight: .medium)) }
-            }.frame(width: 49,height: 46).contentShape(Rectangle())
-        }.buttonStyle(.plain).disabled(locked).accessibilityLabel(title)
-         .help(active ? "대화 종료" : icon == "stop.fill" ? "중지" : "연속 대화 · ⌃⇧Space 길게 눌러 한 번 말하기")
     }
 }
 

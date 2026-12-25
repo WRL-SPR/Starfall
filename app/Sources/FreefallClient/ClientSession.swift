@@ -426,6 +426,7 @@ public final class ClientSession {
     }
 
     private func restCapture() {
+        unbindOpenedApp()
         guard config.captureOnDemand, config.captureEnabled else { return }
         captureEpoch += 1
         capturer?.stop()
@@ -766,6 +767,21 @@ public final class ClientSession {
 
     // MARK: element tables (ax.elements)
 
+    // Only an explicit app open during a user task may bind the full-screen
+    // background session. A pixel click alone can never authorize a new tree.
+    private var activeUserTask: String?
+    private var openedApp: ProcessIdentity?
+    private var pendingPath: String?
+    private var lastReadAt = -Double.infinity
+    private func unbindOpenedApp() {
+        guard config.targetApp == nil else { return }
+        openedApp = nil
+        pendingPath = nil
+        pendingElements = nil
+        lastTable = nil
+        tables.removeAll()
+        lastReadAt = -Double.infinity
+    }
     var tables = ElementTableStore<AXNode>()
     var lastTable: (id: String, entries: [ElementEntry<AXNode>], size: [Int])?
     var readingElements = false
@@ -779,7 +795,23 @@ public final class ClientSession {
     /// of the process instance the capture is bound to). One read at a time;
     /// the newest frame waiting goes next.
     func refreshElements(seq: UInt32, mapping: Mapping) {
-        guard config.targetApp != nil, !stopped else { return }
+        guard !stopped else { return }
+        if config.targetApp == nil {
+            guard activeUserTask != nil, config.mode == .background, config.captureMode == .screen,
+                  !config.isPrivate, config.ownerToken != nil, brainVerified, AXPermission.trusted else { return }
+            if let path = pendingPath, let pid = executor.lastPID, executor.launchingPath == nil,
+               NSRunningApplication(processIdentifier: pid)?.bundleURL?.path == path {
+                openedApp = ProcessIdentity.of(pid)
+                pendingPath = nil
+            }
+            guard let app = openedApp else { return }
+            guard executor.lastPID == app.pid, ProcessIdentity.stillBound(app, current: ProcessIdentity.of(app.pid)) else {
+                unbindOpenedApp()
+                return
+            }
+            guard BuddyModel.now - lastReadAt >= 0.3 else { return }
+            lastReadAt = BuddyModel.now
+        }
         let bound = capturer?.bound
         if config.isPrivate && bound == nil { return }
         if readingElements {
@@ -787,15 +819,26 @@ public final class ClientSession {
             return
         }
         readingElements = true
+        let opened = openedApp
+        let task = activeUserTask
         let target = config.targetApp
         axWork.async { [weak self] in
             let t0 = Date()
-            let app = AXSearch.app(target: target, bound: bound)
-            let (entries, truncated) = ElementReader.table(of: app, mapping: mapping)
+            let app: NSRunningApplication?
+            if let opened {
+                app = ProcessIdentity.stillBound(opened, current: ProcessIdentity.of(opened.pid))
+                    ? NSRunningApplication(processIdentifier: opened.pid) : nil
+            } else { app = AXSearch.app(target: target, bound: bound) }
+            let (entries, truncated) = ElementReader.table(of: app, mapping: mapping, primaryOnly: opened != nil)
             let ms = Date().timeIntervalSince(t0) * 1000
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.readingElements = false
+                if let opened {
+                    guard !self.stopped, self.openedApp == opened, self.activeUserTask == task,
+                          self.executor.lastPID == opened.pid, self.framesHeld == nil,
+                          ProcessIdentity.stillBound(opened, current: ProcessIdentity.of(opened.pid)) else { return }
+                }
                 self.elementReads.append(ms)
                 if self.elementReads.count > 200 { self.elementReads.removeFirst(100) }
                 self.publishTable(seq: seq, mapping: mapping, entries: entries, truncated: truncated)
@@ -1024,6 +1067,15 @@ public final class ClientSession {
                 if t.state == "done", overlay?.model.state != .error { overlay?.model.set(state: .done) }
                 if ["done", "failed", "stopped", "cancelled"].contains(t.state), idleDeadline != nil {
                     idleDeadline = BuddyModel.now + 1
+                }
+                if config.targetApp == nil && t.origin == "user" {
+                    if t.state == "active" && activeUserTask != t.task_id {
+                        unbindOpenedApp()
+                        activeUserTask = t.task_id
+                    } else if t.task_id == activeUserTask && t.state != "active" {
+                        activeUserTask = nil
+                        unbindOpenedApp()
+                    }
                 }
                 events.task(t)
             }
@@ -1376,6 +1428,7 @@ public final class ClientSession {
             finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
             return
         }
+        let opened = openedApp
         let mapping = latest
         if let o = overlay, let c = entry.snapshot.center, config.flyToTargets, !command.isShow {
             o.model.fly(to: CGPoint(x: c.x, y: c.y))
@@ -1384,7 +1437,7 @@ public final class ClientSession {
             // Stopped while this waited on the queue: post nothing.
             guard let self, self.generation == ticket else { return }
             let out = backend.executeElement(command, node: entry.ref, expected: entry.snapshot, mapping: mapping,
-                                             axOnly: cmd.ax_only == true, confirmed: cmd.confirmed == true)
+                                             axOnly: opened != nil || cmd.ax_only == true, confirmed: cmd.confirmed == true, opened: opened)
             DispatchQueue.main.async {
                 guard self.generation == ticket else { return }
                 if out.ok, case .draw(let d) = command, let area = out.area {
@@ -1411,6 +1464,15 @@ public final class ClientSession {
         inFlight = nil
         busy = !queue.isEmpty
         lastRanCmd = cmd.cmd_id
+        if config.targetApp == nil, activeUserTask != nil, config.mode == .background, out.ok {
+            if let kind = out.observed["open"] {
+                unbindOpenedApp()
+                if kind == "app" {
+                    pendingPath = executor.launchingPath
+                    if pendingPath == nil, let pid = executor.lastPID { openedApp = ProcessIdentity.of(pid) }
+                }
+            } else if let app = openedApp, app.pid != executor.lastPID { unbindOpenedApp() }
+        }
         send(EventType.commandResults, CommandResults(results: [commandResult(cmd, out)]))
         // The local note may name another app: log and show it, never send it.
         // While the model may see Freefall the pill can land in a frame, so
