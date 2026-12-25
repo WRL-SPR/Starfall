@@ -80,7 +80,7 @@ def test_verified_calculation():
         assert await calculate(brain, '계산기에서 47+36 계산해줘') == '47 + 36 = 83'
         assert not steps
         update('47 + 36')
-        steps.extend([(None,['0']),([3,4,2,5,6],['47 + 36']),([1],['47 + 36','83'])])
+        steps.extend([(None,['47 +']), (None,['0']),([3,4,2,5,6],['47 + 36']),([1],['47 + 36','83'])])
         assert await calculate(brain, '계산기에서 47+36 계산해줘') == '47 + 36 = 83'
         assert not steps
     asyncio.run(run())

@@ -90,14 +90,21 @@ async def calculate(brain, request):
     # A digit starts a new expression after evaluation. For unfinished input,
     # use Calculator's Escape shortcut through the normal background key gate.
     # The only nonempty AX values in this scope are Apple's Calculator display.
-    if len(values) == 1 and values != ['0']:
+    # macOS can clear the right operand first, then the pending operator.
+    for _ in range(2):
+        if len(values) != 1 or values == ['0']:
+            break
         if not re.fullmatch(r'[0-9+×÷().%−/-]+', values[0]) or brain.interrupted.is_set():
             raise InstantError('계산기의 이전 입력을 확인할 수 없어요.')
         await brain.raw(['press escape'], pinned=table)
         last = brain.timings[-1].extra
         if last.get('error') or last.get('verdict') == 'deny':
             raise InstantError('계산기 초기화가 중단됐어요.')
-        table, keys, values = await wait(lambda v: v == ['0'], '초기화를')
+        previous = values[0]
+        table, keys, values = await wait(
+            lambda v: v == ['0'] or (len(v) == 1 and len(v[0]) < len(previous)
+                                     and previous.startswith(v[0]) and v[0].endswith(('+', '-', '×', '÷'))),
+            '초기화를')
     if values != ['0'] and not (len(values) == 2 and all(re.fullmatch(r'[0-9+×÷().%−/-]+', v) for v in values)):
         raise InstantError('계산기 표시창의 상태를 확인할 수 없어요.')
     await press(table, keys, [*a, operator, *b])
