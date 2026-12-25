@@ -10,12 +10,38 @@ struct WidgetDockTests {
             for d in WidgetDock.allCases {
                 let a = d.rect(in: f, expanded: false)
                 let b = d.rect(in: f, expanded: true)
+                let star = d.rect(in: f, expanded: false, active: true)
+                #expect(star.size == CGSize(width: 88, height: 88))
+                #expect(f.contains(star))
+                #expect(star.minX == a.minX || star.maxX == a.maxX || star.midX == a.midX)
                 #expect(f.contains(a) && f.contains(b))
                 #expect(a.minY == b.minY)
                 #expect(places.filter { $0 == a }.count == 1)
                 #expect(a.minX == b.minX || a.maxX == b.maxX || a.midX == b.midX)
             }
             #expect(WidgetDock.top.rect(in: f, expanded: false).midX == f.midX)
+        }
+    }
+}
+
+struct AnswerLayoutTests {
+    @Test func nearActionOrBottom() {
+        let screen = CGRect(x: -1440, y: 20, width: 1440, height: 900)
+        let size = CGSize(width: 586, height: 120)
+        for d in WidgetDock.allCases {
+            let widget = d.rect(in: screen, expanded: false)
+            for pt: CGPoint? in [nil, .zero, CGPoint(x: -6, y: 915), CGPoint(x: -800, y: 460)] {
+                let r = AnswerLayout.rect(frame: screen, point: pt, widget: widget, size: size)
+                #expect(screen.contains(r))
+                #expect(!r.intersects(widget))
+                if pt == nil || pt == .zero {
+                    #expect(r.midX == screen.midX)
+                    #expect(r.midY < screen.midY)
+                } else if let pt {
+                    #expect(!r.contains(pt))
+                    #expect(abs(r.midY - pt.y) < 150)
+                }
+            }
         }
     }
 }

@@ -8,10 +8,10 @@ enum WidgetDock: String, CaseIterable {
     case left = "왼쪽 중앙", right = "오른쪽 중앙"
     case bottomLeft = "왼쪽 하단", bottom = "하단 중앙", bottomRight = "오른쪽 하단"
 
-    func rect(in frame: CGRect, expanded: Bool) -> CGRect {
+    func rect(in frame: CGRect, expanded: Bool, active: Bool = false) -> CGRect {
         let margin: CGFloat = 12
-        let width = min(expanded ? 492 : 250, frame.width - 2 * margin)
-        let height: CGFloat = 58
+        let width = min(active ? 88 : (expanded ? 492 : 250), frame.width - 2 * margin)
+        let height: CGFloat = active ? 88 : 58
         let x, y: CGFloat
         switch self {
         case .topLeft, .left, .bottomLeft: x = frame.minX + margin
@@ -27,7 +27,33 @@ enum WidgetDock: String, CaseIterable {
     }
 }
 
+enum AnswerLayout {
+    static func rect(frame: CGRect, point: CGPoint?, widget: CGRect, size: CGSize) -> CGRect {
+        let safe = frame.insetBy(dx: 8, dy: 8)
+        func centered(_ x: CGFloat, _ y: CGFloat) -> CGRect {
+            CGRect(x: min(max(safe.minX, x - size.width/2), safe.maxX - size.width),
+                   y: y, width: size.width, height: size.height)
+        }
+        let bar = widget.insetBy(dx: -6, dy: -6)
+        if let point, frame.contains(point) {
+            for y in [point.y - 36 - size.height, point.y + 36] {
+                var candidate = centered(point.x, y)
+                if candidate.intersects(bar) {
+                    candidate.origin.y = y < point.y ? bar.minY - size.height - 4 : bar.maxY + 4
+                }
+                if abs(candidate.midY - point.y) < size.height/2 + 96,
+                   !candidate.contains(point), safe.contains(candidate), !candidate.intersects(bar) { return candidate }
+            }
+        }
+        var fallback = centered(frame.midX, safe.minY + 32)
+        if fallback.intersects(bar) { fallback.origin.y = bar.maxY + 8 }
+        fallback.origin.y = min(fallback.minY, safe.maxY - size.height)
+        return fallback
+    }
+}
+
 private final class OrbPanel: NSPanel {
+    var nebula = false
     var editing = false
     override func animationResizeTime(_ newFrame: NSRect) -> TimeInterval { 0.21 }
     override func resignKey() {
@@ -61,6 +87,10 @@ private final class OrbPanel: NSPanel {
             if hypot(dx, dy) >= 5 { dragging = true }
             if event.type == .leftMouseUp {
                 self.start = nil
+                if nebula {
+                    if !dragging && hypot(start.x - frame.midX, start.y - frame.midY) <= 37 { tapped?() }
+                    return
+                }
                 if !dragging && abs(start.y - frame.midY) <= 20 {
                     let dx = start.x - frame.midX
                     if dx >= -113 && dx < -85 { hideWidget?(); return }
@@ -92,8 +122,8 @@ final class VoiceWidget {
     }
     private func place() {
         guard let frame = NSScreen.screens.first?.visibleFrame else { return }
-        panel.setFrame(state.widgetDock.rect(in: frame, expanded: panel.editing), display: true)
-        if card.isVisible && state.subtitle?.point == nil { display(state.subtitle) }
+        panel.setFrame(state.widgetDock.rect(in: frame, expanded: panel.editing, active: panel.nebula), display: true)
+        if card.isVisible, let lastAnswer { display(lastAnswer) }
     }
     private func resize(_ frame: CGRect) {
         panel.setFrame(frame, display: true, animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
@@ -103,29 +133,41 @@ final class VoiceWidget {
         panel.editing = false
         presentation.editing = false
         panel.resignKey()
-        if let f = NSScreen.screens.first?.visibleFrame { resize(state.widgetDock.rect(in: f, expanded: false)) }
+        if let f = NSScreen.screens.first?.visibleFrame { resize(state.widgetDock.rect(in: f, expanded: false, active: panel.nebula)) }
     }
     private func edit() {
         guard !panel.editing, !state.live, !state.listening, state.overlay.model.confirm == nil,
               !state.conversation, let frame = NSScreen.screens.first?.visibleFrame else { return }
-        card.orderOut(nil)
         panel.editing = true
         resize(state.widgetDock.rect(in: frame, expanded: true))
         panel.makeKeyAndOrderFront(nil)
         presentation.editing = true
     }
     private var subtitles: AnyCancellable?
+    private var lastAnswer: AppState.Caption?
+    private var transcriptExpiry: DispatchWorkItem?
+    private let transcript = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                     backing: .buffered, defer: false)
     private var expiry: DispatchWorkItem?
     private let card = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                                backing: .buffered, defer: false)
 
     private func display(_ caption: AppState.Caption?) {
-        expiry?.cancel()
-        guard let caption, !caption.text.isEmpty else { card.orderOut(nil); return }
-        let point = caption.point.map { CGPoint(x: $0.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - $0.y) }
-        let anchor = point ?? CGPoint(x: panel.frame.midX, y: panel.frame.maxY)
-        guard let frame = (NSScreen.screens.first { $0.frame.contains(anchor) } ?? panel.screen ?? NSScreen.main)?.visibleFrame else { return }
-        let width = min(440, frame.width - 32)
+        transcriptExpiry?.cancel()
+        guard let caption, !caption.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            transcript.orderOut(nil)
+            return
+        }
+        let input = caption.title == "듣는 중" || caption.title == "내 요청"
+        if !input {
+            expiry?.cancel()
+            transcript.orderOut(nil)
+            lastAnswer = caption
+        }
+        let point = input ? nil : caption.point.map { CGPoint(x: $0.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - $0.y) }
+        let screen = point.flatMap { p in NSScreen.screens.first { $0.frame.contains(p) } }
+        guard let frame = (screen ?? panel.screen ?? NSScreen.main)?.visibleFrame else { return }
+        let width = min(input ? 440 : 570, frame.width - 32)
         let view = NSHostingView(rootView: VStack(alignment: .leading, spacing: 5) {
             Text(verbatim: caption.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
             Text(verbatim: caption.text).font(.system(size: 17, weight: .medium)).foregroundStyle(.primary)
@@ -133,12 +175,22 @@ final class VoiceWidget {
         }.padding(15).frame(width: width, alignment: .leading)
          .modifier(CaptionGlass()).padding(8))
         let h = view.fittingSize.height
-        let top = anchor.y + (point == nil ? 8 : 32)
-        let y = top + h < frame.maxY - 10 ? top : anchor.y - h - (point == nil ? 76 : 32)
         let w = width + 16
-        let x = min(max(frame.minX + 12, anchor.x - w/2), frame.maxX - w - 12)
+        if input {
+            let bar = panel.frame
+            let x = min(max(frame.minX + 8, bar.midX - w/2), frame.maxX - w - 8)
+            let y = bar.minY - h > frame.minY + 8 ? bar.minY - h : bar.maxY
+            transcript.contentView = view
+            transcript.setFrame(CGRect(x: x, y: y, width: w, height: h), display: true)
+            transcript.orderFrontRegardless()
+            let hide = DispatchWorkItem { [weak self] in self?.transcript.orderOut(nil) }
+            transcriptExpiry = hide
+            DispatchQueue.main.asyncAfter(deadline: .now() + 7, execute: hide)
+            return
+        }
         card.contentView = view
-        card.setFrame(NSRect(x: x, y: max(frame.minY + 8, y), width: w, height: h), display: true)
+        card.setFrame(AnswerLayout.rect(frame: frame, point: point, widget: panel.frame,
+                                        size: CGSize(width: w, height: h)), display: true)
         card.orderFrontRegardless()
         let hide = DispatchWorkItem { [weak self] in self?.card.orderOut(nil) }
         expiry = hide
@@ -179,8 +231,15 @@ final class VoiceWidget {
                     phase == .paused ? "일시 정지" : phase == .waiting ? "입력 대기" : busy ? "처리 중" : phase == .error ? "다시 시도" : "음성 명령"
                 let icon = confirming ? "hand.raised.fill" : listening || live ? "waveform" :
                     busy ? "stop.fill" : "mic.fill"
+                let changed = self.panel.nebula != (icon != "mic.fill")
+                self.panel.nebula = icon != "mic.fill"
+                if changed { self.presentation.hover = false }
                 self.presentation.icon = icon
                 self.presentation.title = title
+                if changed, self.panel.isVisible, let frame = NSScreen.screens.first?.visibleFrame {
+                    self.panel.hasShadow = !self.panel.nebula
+                    self.resize(self.state.widgetDock.rect(in: frame, expanded: false, active: self.panel.nebula))
+                }
                 self.updateVisibility()
                 self.panel.typeText = { [weak self] in if !busy { self?.edit() } }
                 if self.panel.editing && (busy || listening || confirming || live) { self.closeEditor() }
@@ -199,6 +258,13 @@ final class VoiceWidget {
         let host = NSHostingView(rootView: bar)
         host.sizingOptions = []
         panel.contentView = host
+        transcript.backgroundColor = .clear
+        transcript.isOpaque = false
+        transcript.level = .floating
+        transcript.isReleasedWhenClosed = false
+        transcript.ignoresMouseEvents = true
+        transcript.sharingType = .none
+        transcript.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         card.backgroundColor = .clear
         card.isOpaque = false
         card.level = .floating
@@ -234,6 +300,20 @@ private struct ConversationBar: View {
         if state.draft.isEmpty { close() }
     }
     var body: some View {
+        Group {
+            if ui.icon != "mic.fill" {
+                NebulaControl(model: state.overlay.model, title: ui.title, listening: ui.icon == "waveform",
+                              canStop: !state.live && ui.icon != "hand.raised.fill", stop: mic)
+                    .transition(.opacity.combined(with: .scale(scale: 0.86)))
+            } else {
+                composer
+            }
+        }
+        .animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .easeInOut(duration: 0.2), value: ui.icon)
+        .padding(.horizontal, ui.icon == "mic.fill" ? 8 : 0).frame(height: ui.icon == "mic.fill" ? 58 : 88)
+    }
+
+    private var composer: some View {
         HStack(spacing: 6) {
             if ui.hover && ui.icon == "mic.fill" {
                 Button { state.showWidget = false } label: {
@@ -245,11 +325,6 @@ private struct ConversationBar: View {
                         .frame(width: 28, height: 32).contentShape(Rectangle())
                 }.accessibilityLabel("위젯 숨기기").help("위젯 숨기기")
                  .transition(.opacity.combined(with: .scale(scale: 0.8)))
-            }
-            if state.listening || state.live {
-                ListeningStar(model: state.overlay.model)
-                    .frame(width: 38, height: 38)
-                    .transition(.opacity.combined(with: .scale(scale: 0.65)))
             }
             Group {
                 if ui.editing {
@@ -269,8 +344,7 @@ private struct ConversationBar: View {
             }
             Button(action: mic) {
                 Group {
-                    if ui.icon == "waveform" { ListeningBars(model: state.overlay.model) }
-                    else { Image(systemName: ui.icon).font(.system(size: 18, weight: .medium)) }
+                    Image(systemName: ui.icon).font(.system(size: 18, weight: .medium))
                 }.frame(width: 38,height: 38).contentShape(Rectangle())
             }.disabled(state.live || ui.icon == "hand.raised.fill")
              .accessibilityLabel(ui.title).help(ui.icon == "mic.fill" ? "연속 대화 시작" : "중지")
@@ -283,27 +357,45 @@ private struct ConversationBar: View {
             withAnimation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .easeOut(duration: 0.14)) {
                 ui.hover = over
             }
-        }.padding(.horizontal, 8).frame(height: 58)
+        }
     }
 }
 
-private struct ListeningBars: View {
+private final class NebulaMotion: ObservableObject { @Published var hovering = false; @Published var rotating = false }
+private struct NebulaControl: View {
     @ObservedObject var model: BuddyModel
+    let title: String
+    let listening: Bool
+    let canStop: Bool
+    let stop: () -> Void
+    @StateObject private var flag = NebulaMotion()
     var body: some View {
-        HStack(spacing: 2.5) {
-            ForEach(0..<5, id: \.self) { i in
-                let k = Double(2 - abs(i-2))
-                Capsule().fill(LinearGradient(colors: [.cyan, .indigo], startPoint: .top, endPoint: .bottom)).frame(width: 2.8, height: 4 + k*3 + (5+k*4)*model.micLevel)
-            }
-        }
+        Button(action: { if canStop { stop() } }) {
+            ZStack {
+                ListeningStar(model: model, thinking: !listening)
+                    .scaleEffect(1.85)
+                    .shadow(color: .indigo.opacity(0.35), radius: 4)
+                if flag.hovering && canStop {
+                    Image(systemName: "stop.fill").font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.white).frame(width: 22, height: 22)
+                        .background(.indigo.gradient, in: Circle())
+                        .overlay(Circle().stroke(.white.opacity(0.65), lineWidth: 1))
+                        .offset(x: 23, y: 20)
+                }
+            }.frame(width: 88, height: 88).contentShape(Circle())
+        }.buttonStyle(.plain)
+         .onHover { flag.hovering = $0 }
+         .accessibilityLabel(title).help(canStop ? title + " · 클릭하여 중지" : title)
     }
 }
 
 private struct ListeningStar: View {
     @ObservedObject var model: BuddyModel
+    let thinking: Bool
+    @StateObject private var flag = NebulaMotion()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        let energy = min(1, max(0, model.micLevel))
+        let energy = thinking ? 0.45 : min(1, max(0, model.micLevel))
         let motion = reduceMotion ? 0 : energy
         ZStack {
             // The star stays centred as the translucent wake stretches upwards.
@@ -317,7 +409,16 @@ private struct ListeningStar: View {
                     .blur(radius: 2)
                     .opacity(0.62 + energy * 0.3)
                     .offset(x: side * 9, y: 10 - length / 2)
-            }.rotationEffect(.degrees(28))
+            }.rotationEffect(.degrees(28 + (flag.rotating ? 360 : 0)))
+             .onChange(of: thinking && !reduceMotion, initial: true) { _, animate in
+                 if animate {
+                     withAnimation(.linear(duration: 2.1).repeatForever(autoreverses: false)) { flag.rotating = true }
+                 } else {
+                     var tx = Transaction(animation: nil)
+                     tx.disablesAnimations = true
+                     withTransaction(tx) { flag.rotating = false }
+                 }
+             }
             Circle().fill(RadialGradient(colors: [.indigo, .blue.opacity(0.74), .cyan.opacity(0)],
                                          center: .center, startRadius: 3, endRadius: 16))
                 .frame(width: 32, height: 32)
