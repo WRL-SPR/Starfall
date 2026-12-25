@@ -216,7 +216,7 @@
 "Open Claude Code with Starfall…" = "Open Claude Code with Starfall…";
 "Widget assistant" = "Widget assistant";
 "Voice and text" = "Voice and text";
-"Claude Code opens in Terminal for each request. Local speech only. Review sharing and actions there." = "Claude Code opens in Terminal for each request. Local speech only. Review sharing and actions there.";
+"Claude Code runs in the background with your Claude plan. Local speech only. Starfall asks before each screen share and action." = "Claude Code runs in the background with your Claude plan. Local speech only. Starfall asks before each screen share and action.";
 "Claude Code needs an idle background connection." = "Claude Code needs an idle background connection.";
 "Claude voice needs local speech and background mode." = "Claude voice needs local speech and background mode.";
 "Claude request expired. Check Terminal." = "Claude request expired. Check Terminal.";

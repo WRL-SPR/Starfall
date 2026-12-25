@@ -1102,6 +1102,13 @@ final class AppState: ObservableObject {
         s.events.liveTranscript = { [weak self, weak s] t in
             if let self, let s, self.session === s, let id = self.claudeTicket {
                 if t.role == "ready:" + id { self.openClaudeWidget(id); return }
+                if t.role == "reused:" + id {
+                    // The open terminal took the request: bring it forward, as a
+                    // new one would be, so its approval prompts are seen.
+                    NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Terminal").first?
+                        .activate(options: [])
+                    return
+                }
                 if t.role == "answer:" + id {
                     self.clearClaude()
                     self.overlay.model.set(state: .idle)

@@ -7,6 +7,7 @@ user profile's ACLs, and every request must carry that token.
 """
 
 import asyncio
+import contextlib
 import functools
 import hashlib
 import hmac
@@ -212,7 +213,8 @@ class Hub:
             except Exception:
                 result = {"error": "control request failed"}
             writer.write(json.dumps(result).encode() + b"\n")
-            await writer.drain()
+            with contextlib.suppress(ConnectionError):  # the caller is gone, as after a stop
+                await writer.drain()
         finally:
             # Also on cancellation, which propagates: nothing is answered then.
             self._control_tasks.discard(task)
