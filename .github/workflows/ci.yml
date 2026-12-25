@@ -1,13 +1,14 @@
-# The merge gate, started by hand: the Actions tab, or `gh workflow run ci.yml
-# --ref BRANCH`. The same checks as `make ci` (CONTRIBUTING.md), one job per
-# part, so each job name is a short, stable required check: lint, schema, python-*, rust-*, linux-e2e,
+# The merge gate. Every pull request and every push to starfall runs the same
+# checks as `make ci` (CONTRIBUTING.md), one job per part, so each job name is
+# a short, stable required check: lint, schema, python-*, rust-*, linux-e2e,
 # swift, install, gitleaks, audit, workflows, leak-scan, dependency-review.
 # Read-only token, no secrets, no pull_request_target, actions pinned by commit.
 name: CI
 
-# Private repositories pay for Actions minutes. Once this one is public, add back:
-# push to starfall, pull_request (dependency-review needs it).
 on:
+  push:
+    branches: [starfall]
+  pull_request:
   workflow_dispatch:
 
 permissions:

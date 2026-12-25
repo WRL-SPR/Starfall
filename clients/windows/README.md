@@ -260,8 +260,8 @@ and `freefall-windows` both work by name in a new terminal (public #1105).
   and the build fails if any staged file still names the checkout, the stage
   folder or the cargo home.
 
-It builds a file; it does not sign, upload or publish. The `msi` CI job runs it,
-with Python 3.13 as the host.
+It builds a file; it does not sign, upload or publish. The `msi` CI job runs it
+on every pull request, with Python 3.13 as the host.
 
 ```
 pwsh clients/windows/packaging/build-msi.ps1 -HostPython python
