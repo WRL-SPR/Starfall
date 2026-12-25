@@ -94,3 +94,15 @@ def test_spoken_korean_numbers():
     assert parse("계산기에서 아흔아홉 빼기 여든둘을 계산해줘")[-1] == "17"
     for text in ("21셋", "100셋", "스물셋넷", "20,셋,전송"):
         assert parse(f"계산기에서 {text} 더하기 19 계산해줘") is None
+
+
+def test_browser_lookup():
+    from freefall.brain.loop import browser_lookup_request, search_page
+    for phrase in ["맥의 단축키를 찾아줄래?", "브라우저에서 애플 단축키를 검색해 줘", "인터넷에서 날씨 찾아줘"]:
+        assert browser_lookup_request(phrase)
+    for phrase in ["맥 단축키를 검색하지 마", "파일 찾아 줘", "메모에 맥 단축키를 찾아줘 입력해", "인터넷에서 내 비밀번호 찾아줘"]:
+        assert not browser_lookup_request(phrase)
+    assert search_page("https://www.google.com/search?q=mac+keyboard")
+    assert search_page("https://search.naver.com/search.naver?query=mac")
+    for page in ["https://support.apple.com/ko-kr/102650", "https://www.google.com/search?q=", "https://www.google.com.example.org/search?q=mac"]:
+        assert not search_page(page)

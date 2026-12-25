@@ -106,7 +106,7 @@ private final class OrbPanel: NSPanel {
             if event.type == .leftMouseUp {
                 self.start = nil
                 if nebula {
-                    if !dragging && hypot(start.x - frame.midX, start.y - (frame.midY + 10)) <= 32 { tapped?() }
+                    if !dragging { tapped?() }
                     return
                 }
                 if !dragging && abs(start.y - frame.midY) <= 20 {
@@ -234,10 +234,10 @@ final class VoiceWidget {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] listening, phase, confirming, live in
                 guard let self else { return }
-                let busy = phase == .thinking || phase == .working || phase == .paused || phase == .waiting || (self.state.conversation && !listening)
+                let busy = phase == .thinking || phase == .working || phase == .waiting || (self.state.conversation && !listening)
                 let title = confirming ? "승인 대기" : live ? "Live" : listening ? "듣는 중" :
                     phase == .thinking ? "생각 중" : phase == .working ? "작업 중" :
-                    phase == .paused ? "일시 정지" : phase == .waiting ? "입력 대기" : busy ? "처리 중" : phase == .error ? "다시 시도" : "음성 명령"
+                    phase == .waiting ? "입력 대기" : busy ? "처리 중" : phase == .error ? "다시 시도" : "음성 명령"
                 let icon = confirming ? "hand.raised.fill" : listening || live ? "waveform" :
                     busy ? "stop.fill" : "mic.fill"
                 let changed = self.panel.nebula != (icon != "mic.fill")
@@ -254,11 +254,11 @@ final class VoiceWidget {
                 if self.panel.editing && (busy || listening || confirming || live) { self.closeEditor() }
             }
         panel.tapped = { [weak self] in
-            guard let self, self.state.overlay.model.confirm == nil, !self.state.live else { return }
+            guard let self, self.state.overlay.model.confirm == nil else { return }
             self.closeEditor()
-            if self.state.conversation { self.state.stop() }
-            else if self.state.listening { self.state.stopListening() }
-            else if self.presentation.icon == "stop.fill" { self.state.stop() }
+            if self.state.conversation || self.state.listening || self.state.live || self.presentation.icon == "stop.fill" {
+                self.state.stop()
+            }
             else { self.state.beginConversation() }
         }
         let bar = ConversationBar(state: state, ui: presentation, close: { [weak self] in self?.closeEditor() },
@@ -305,7 +305,7 @@ private struct ConversationBar: View {
         Group {
             if ui.icon != "mic.fill" {
                 NebulaControl(model: state.overlay.model, title: sfText(ui.title), listening: ui.icon == "waveform",
-                              canStop: !state.live && ui.icon != "hand.raised.fill", stop: mic)
+                              canStop: ui.icon != "hand.raised.fill", stop: mic)
                     .transition(.opacity.combined(with: .scale(scale: 0.86)))
             } else {
                 composer

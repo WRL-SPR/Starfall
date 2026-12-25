@@ -668,6 +668,14 @@ import Testing
         #expect(inserts == 1)
     }
 
+    @MainActor @Test func emergencyStopAndResume() {
+        let s = ClientSession(config: SessionConfig())
+        s.userInput(.killAll)
+        #expect(s.stopped)
+        s.resumeInput()
+        #expect(!s.stopped)
+    }
+
     @MainActor @Test func stopCancelsWaitAndQueue() async throws {
         let s = ClientSession(config: SessionConfig())
         var results = [String]()

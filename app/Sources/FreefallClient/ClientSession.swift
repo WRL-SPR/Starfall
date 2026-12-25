@@ -1028,6 +1028,11 @@ public final class ClientSession {
             if let l = try? env.payload(LabelUpdated.self) {
                 // The first response can take seconds. A confirmation
                 // is waiting for the user to click or type.
+                if stopped {
+                    takeoverPending = false
+                    overlay?.model.set(state: .idle)
+                    return
+                }
                 planning = l.label == "Thinking" || l.label == "Working"
                 if l.label == "Paused" || l.label == "Listening" {
                     takeoverPending = false
@@ -1037,7 +1042,7 @@ public final class ClientSession {
                 events.label(l)
             }
         case EventType.commands:
-            guard !takeoverPending else { return }  // old commands may still be in flight
+            guard !stopped, !takeoverPending else { return }  // old commands may still be in flight
             if let c = try? env.payload(CommandsEvent.self) {
                 // A command delivered again never runs twice; the brain
                 // already has (or will get) the first run's result.
@@ -1522,9 +1527,7 @@ public final class ClientSession {
         case .ignore: return
         case .interrupt: halt(nack: .userInput)
         case .killAll:
-            halt(nack: .escape)
-            stopped = true
-            overlay?.model.set(state: .paused, text: "Stopped")
+            userStop()
         }
     }
 
@@ -1532,6 +1535,7 @@ public final class ClientSession {
         stopped = true
         halt(nack: .escape)
         restCapture()
+        overlay?.model.set(state: .idle)
     }
 
     /// Cancel pending work, release held input, tell the brain.

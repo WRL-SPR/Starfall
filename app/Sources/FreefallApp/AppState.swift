@@ -1037,7 +1037,7 @@ final class AppState: ObservableObject {
             self.liveDetail = l.error ?? l.provider.map { "\($0.split(separator: ":").last ?? "") · \(Int((l.fps ?? 1).rounded())) fps" }
             if !l.on && self.live { self.endLive(notify: false) }
         }
-        s.endConversation = { [weak self] in self?.endConversation() }
+        s.endConversation = { [weak self] in self?.stopVoiceInput() }
         s.events.liveTranscript = { [weak self] t in
             guard let self, t.final == true || self.listening || self.live else { return }
             let user = t.role == "user"
@@ -1222,8 +1222,20 @@ final class AppState: ObservableObject {
         connect()
     }
 
-    func stop() {
+    private func stopVoiceInput() {
         endConversation()
+        if live { endLive(notify: true) }
+        if listening {
+            endAudioCapture()
+            mic.stop()
+            listening = false
+            session?.discardTalk()
+        }
+        overlay.model.setMicLevel(0)
+    }
+
+    func stop() {
+        stopVoiceInput()
         pendingText.removeAll()  // a request still waiting for the brain is dropped too
         session?.userStop()
         cancelFirstLook("Stopped before it finished.")
