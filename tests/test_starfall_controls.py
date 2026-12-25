@@ -33,3 +33,50 @@ def test_opened_controls_scope():
     s.current = 1
     asyncio.run(s.receive(msg))
     assert s.elements.latest.get(1)["label"] == "등호"
+
+
+def test_calculation_scope():
+    from freefall.calculator import parse
+    assert parse("계산기를 열어서 47 더하기 36을 계산하고 결과를 확인해 줘") == ("47", "+", "36", "83")
+    assert parse("계산기 앱을 열어서 백 곱하기 백을 실행해줘") == ("100", "×", "100", "10000")
+    assert parse("계산기에서 이십삼 더하기 십구를 계산해 줘")[-1] == "42"
+    for phrase in ("계산기에서 3/0 해줘", "계산기에서 4/3 해줘", "계산기에서 1+1 해줘 그리고 전송", "1+1", "계산기에서 1 2+3 해줘"):
+        assert parse(phrase) is None
+
+
+def test_calculator_modal():
+    from freefall.calculator import controls
+    from types import SimpleNamespace
+    t = SimpleNamespace(truncated=False, elements={1:dict(role="AXButton", label="등호"), 2:dict(role="AXStaticText", value="10,000")})
+    assert controls(t) == ({"등호":1},["10000"])
+    t.elements[3] = dict(role="AXButton",label="등호")
+    assert controls(t)[0]["등호"] is None
+    t.elements[3]["layer"] = "dialog"
+    assert controls(t) == ({},[])
+
+
+def test_verified_calculation():
+    from freefall.calculator import calculate
+    from freefall.elements import ElementTable
+    from types import SimpleNamespace
+
+    async def run():
+        store = ElementStore()
+        def update(*values):
+            els = {n: dict(role='AXButton',label=k) for n,k in enumerate(['등호','더하기','4','7','3','6','지우기'],1)}
+            els.update({10+i:dict(role='AXStaticText',value=v) for i,v in enumerate(values)})
+            store.put(ElementTable('id',1,100,100,els))
+
+        update('47 + 36', '83')
+        steps = [([7],['0']), ([3,4,2,5,6],['47 + 36']), ([1],['47 + 36','83'])]
+        async def raw(lines, *, pinned):
+            assert pinned is store.latest
+            ids, values = steps.pop(0)
+            assert lines == [f'press #{n}' for n in ids]
+            brain.timings.extend(SimpleNamespace(extra={}) for n in ids)
+            update(*values)
+
+        brain = SimpleNamespace(elements=store,timings=[],raw=raw,interrupted=asyncio.Event())
+        assert await calculate(brain, '계산기에서 47+36 계산해줘') == '47 + 36 = 83'
+        assert not steps
+    asyncio.run(run())

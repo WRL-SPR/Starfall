@@ -1459,6 +1459,26 @@ public final class ClientSession {
         return CommandResult(cmdID: cmd.cmd_id, ok: out.ok, at: out.postedAt ?? clock.now(), error: out.error, observed: obs)
     }
 
+    // A covered app may change without producing another captured frame.
+    // Only read while the same foreground request still owns the opened target.
+    private func refreshAfterAction(_ task: String, command: String, attempt: Int = 0) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0.08 : 0.22)) { [weak self] in
+            guard let self, !self.stopped, !self.busy, self.framesHeld == nil,
+                  self.activeUserTask == task, self.lastRanCmd == command,
+                  self.config.ownerToken != nil, self.brainVerified, !self.config.isPrivate,
+                  self.config.captureMode == .screen, self.config.mode == .background,
+                  self.pendingPath != nil || self.openedApp != nil else { return }
+            if let path = self.pendingPath { self.executor.resolvePendingOpen(path) }
+            if !self.readingElements, let seq = self.frames.keys.max(), let mapping = self.frames[seq] {
+                self.lastReadAt = -Double.infinity
+                self.refreshElements(seq: seq, mapping: mapping)
+            }
+            if attempt < 2 || (attempt < 10 && (self.pendingPath != nil || self.lastTable?.entries.isEmpty != false)) {
+                self.refreshAfterAction(task, command: command, attempt: attempt + 1)
+            }
+        }
+    }
+
     func finish(_ cmd: WireCommand, _ out: ExecOutcome) {
         guard inFlight?.cmd_id == cmd.cmd_id else { return }  // NACKed meanwhile
         inFlight = nil
@@ -1472,6 +1492,9 @@ public final class ClientSession {
                     if pendingPath == nil, let pid = executor.lastPID { openedApp = ProcessIdentity.of(pid) }
                 }
             } else if let app = openedApp, app.pid != executor.lastPID { unbindOpenedApp() }
+        }
+        if let task = activeUserTask, out.ok, pendingPath != nil || openedApp != nil {
+            refreshAfterAction(task, command: cmd.cmd_id)
         }
         send(EventType.commandResults, CommandResults(results: [commandResult(cmd, out)]))
         // The local note may name another app: log and show it, never send it.

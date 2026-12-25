@@ -877,6 +877,13 @@ public final class Executor {
     /// The app a Background `open` launched that was not in the running list
     /// yet (bundle path); nil once found, or after a click names another app.
     public private(set) var launchingPath: String?
+
+    func resolvePendingOpen(_ path: String) {
+        guard launchingPath == path, let pid = runningPID(path),
+              NSRunningApplication(processIdentifier: pid)?.bundleURL?.path == path else { return }
+        lastPID = pid
+        launchingPath = nil
+    }
     /// How long a key line waits for that app to appear. Replaceable in tests.
     public var launchWait: TimeInterval = 2.0
 

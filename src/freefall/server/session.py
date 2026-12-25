@@ -46,6 +46,7 @@ from ..elements import ElementStore
 from ..types import Frame
 from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
 from . import routines
+from .. import calculator
 
 HEADER = struct.Struct(">BdI")
 OVERLAY_CHARS = 40  # the app's overlay label (CompanionNotice.limit)
@@ -1170,6 +1171,10 @@ class Session:
         if routine is None and key is None and provider is None:
             # Browser shortcuts need the app input goes to: the target, else
             # the app the client reports in front (None when it does not say).
+            if (user and (mode or self.mode) == "background" and self.opened_controls()
+                    and not self.private_capture and calculator.parse(text)):
+                self.elements.clear()
+                return self.start_instant(text, instant.Intent("calculate", text=text), mode, decider, user=True)
             front = self.state.get("frontmost_app")
             app = self.target_app or (front if isinstance(front, str) else None)
             intent = instant.match(
@@ -1426,11 +1431,19 @@ class Session:
                 frame = self.ring.newest() or await self.ring.wait_first()
                 if frame is None:
                     raise instant.InstantError("No screen frame yet: Freefall needs Screen Recording to act.")
-                lines = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame))
+                calc = intent.kind == "calculate"
+                lines = ['open "Calculator"'] if calc else instant.plan(intent, frame.width, frame.height, self.pointer_px(frame))
                 await self.publish_tasks()
                 await b.raw(lines)
                 failed = [m for m in b.timings if m.extra.get("error") or m.extra.get("verdict") == "deny"]
                 ran = not failed and len(b.timings) >= len(lines)
+                if calc and ran:
+                    if b.cfg.dry_run or b.cfg.guide or t.id not in self.user_tasks or not self.opened_controls():
+                        raise instant.InstantError("계산기 제어를 사용할 수 없어요.")
+                    b.elements = self.elements
+                    answer = await calculator.calculate(b, intent.text)
+                    self.tasks.note(answer, t.id)
+                    await self.emit("say", text=answer)
                 # A scroll the client accepted can still move nothing (the
                 # point is over a part that does not scroll, or the app
                 # ignores the event): it is done only when the screen shows it.
