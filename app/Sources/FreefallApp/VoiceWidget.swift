@@ -29,6 +29,24 @@ enum WidgetDock: String, CaseIterable {
     }
 }
 
+struct CaptionBuffer {
+    var pending: [String] = []
+    private(set) var visible: [String] = []
+
+    mutating func advance() -> String? {
+        guard !pending.isEmpty else { return nil }
+        let message = pending.removeFirst()
+        if visible.count == 3 { visible.removeFirst() }
+        visible.append(message)
+        return message
+    }
+
+    mutating func clear() {
+        visible.removeAll()
+        pending.removeAll()
+    }
+}
+
 enum AnswerLayout {
     static func lines(_ text: String, limit: CGFloat) -> [String] {
         let font = NSFont.systemFont(ofSize: 16, weight: .medium)
@@ -167,7 +185,7 @@ final class VoiceWidget {
     private func place() {
         guard let frame = NSScreen.screens.first?.visibleFrame else { return }
         panel.setFrame(state.widgetDock.rect(in: frame, expanded: panel.editing, active: panel.nebula, horizontal: horizontal), display: true)
-        layoutCards()
+        layoutCaptions()
     }
     private func resize(_ frame: CGRect) {
         panel.setFrame(frame, display: true, animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
@@ -188,22 +206,38 @@ final class VoiceWidget {
         presentation.editing = true
     }
     private var subtitles: AnyCancellable?
-    private var cards: [NSPanel] = []
-    private var pendingLines: [String] = []
+    private let captionPanel: NSPanel = {
+        let window = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                             backing: .buffered, defer: false)
+        window.animationBehavior = .none
+        window.backgroundColor = .clear
+        window.isOpaque = false
+        window.hasShadow = false
+        window.level = .floating
+        window.isReleasedWhenClosed = false
+        window.hidesOnDeactivate = false
+        window.sharingType = .none
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        return window
+    }()
+    private var captions = CaptionBuffer()
     private var nextLine: DispatchWorkItem?
     private var answerScreen: NSScreen?
 
-    private func layoutCards() {
+    private func dismissCaptions() {
+        nextLine?.cancel()
+        nextLine = nil
+        captions.clear()
+        captionPanel.orderOut(nil)
+        captionPanel.contentView = nil
+    }
+
+    private func layoutCaptions() {
         let current = NSScreen.screens.first { $0 == answerScreen }
-        guard let frame = (current ?? panel.screen ?? NSScreen.main)?.visibleFrame, !cards.isEmpty else { return }
-        let width = cards.map { $0.frame.width }.max() ?? 0
-        let block = AnswerLayout.rect(frame: frame, point: nil, widget: panel.frame,
-                                      size: CGSize(width: width, height: CGFloat(cards.count) * 42))
-        for (i, card) in cards.reversed().enumerated() {
-            let origin = CGPoint(x: (block.midX - card.frame.width / 2).rounded(), y: block.minY + CGFloat(i) * 42)
-            // NSWindow's animator proxy can ignore setFrameOrigin on borderless panels.
-            card.setFrame(CGRect(origin: origin, size: card.frame.size), display: true)
-        }
+        guard let frame = (current ?? panel.screen ?? NSScreen.main)?.visibleFrame,
+              !captions.visible.isEmpty else { return }
+        let size = captionPanel.frame.size
+        captionPanel.setFrame(AnswerLayout.rect(frame: frame, point: nil, widget: panel.frame, size: size), display: true)
     }
 
     private func display(_ caption: AppState.Caption?) {
@@ -213,58 +247,36 @@ final class VoiceWidget {
         guard let frame = answerScreen?.visibleFrame else { return }
         let lines = AnswerLayout.lines(caption.text, limit: min(620, frame.width - 100))
         guard !lines.isEmpty else { return }
-        pendingLines.append(contentsOf: lines)
+        captions.pending.append(contentsOf: lines)
         if nextLine == nil { presentNext() }
     }
 
     private func presentNext() {
         nextLine = nil
-        guard !pendingLines.isEmpty else { return }
-        let message = pendingLines.removeFirst()
-        // Reuse the oldest panel so window removal animations cannot leave a fourth row.
-        let card: NSPanel
-        if cards.count == 3 {
-            card = cards.removeFirst()
-        } else {
-            card = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                           backing: .buffered, defer: false)
-            card.animationBehavior = .none
-        }
-        card.backgroundColor = .clear
-        card.isOpaque = false
-        card.level = .floating
-        card.isReleasedWhenClosed = false
-        card.hidesOnDeactivate = false
-        card.sharingType = .none
-        card.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        let view = NSHostingView(rootView: HStack(spacing: 8) {
-            Text(verbatim: message).font(.system(size: 16, weight: .medium)).lineLimit(1).fixedSize()
-            Button { [weak self, weak card] in
-                guard let self, let card else { return }
-                if NSEvent.modifierFlags.contains(.option) {
-                    self.nextLine?.cancel()
-                    self.nextLine = nil
-                    self.pendingLines.removeAll()
-                    self.cards.forEach { $0.orderOut(nil) }
-                    self.cards.removeAll()
-                } else {
-                    card.orderOut(nil)
-                    self.cards.removeAll { $0 === card }
-                    self.layoutCards()
+        guard let message = captions.advance() else { return }
+        let lines = captions.visible
+        let view = NSHostingView(rootView:
+            VStack(spacing: 0) {
+                ForEach(lines.indices, id: \.self) { i in
+                    Text(verbatim: lines[i]).font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(Color.white).lineLimit(1).fixedSize().frame(height: 25)
                 }
-            } label: {
-                Image(systemName: "xmark.circle.fill").font(.system(size: 15))
-                    .foregroundStyle(.secondary).frame(width: 25, height: 28).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel(sfText("Dismiss"))
-             .help(sfText("Dismiss") + " · ⌥ " + sfText("Dismiss all"))
-        }.padding(.leading, 14).padding(.trailing, 5).frame(height: 36)
-         .modifier(CaptionGlass()).padding(3))
-        card.contentView = view
-        card.setContentSize(view.fittingSize)
-        cards.append(card)
-        layoutCards()
-        card.orderFrontRegardless()
-        if !pendingLines.isEmpty {
+            }
+            .padding(.horizontal, 36).padding(.vertical, 8)
+            .frame(minWidth: 200)
+            .background(Color.black.opacity(0.76), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .overlay(alignment: .topTrailing) {
+                Button { [weak self] in self?.dismissCaptions() } label: {
+                    Image(systemName: "xmark").font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(Color.white.opacity(0.9)).frame(width: 30, height: 30).contentShape(Rectangle())
+                }.buttonStyle(.plain).padding(4)
+                 .accessibilityLabel(sfText("Dismiss all")).help(sfText("Dismiss all"))
+            })
+        captionPanel.contentView = view
+        captionPanel.setContentSize(view.fittingSize)
+        layoutCaptions()
+        captionPanel.orderFrontRegardless()
+        if !captions.pending.isEmpty {
             let item = DispatchWorkItem { [weak self] in self?.presentNext() }
             nextLine = item
             DispatchQueue.main.asyncAfter(deadline: .now() + min(4, max(1.65, Double(message.count)/12)), execute: item)

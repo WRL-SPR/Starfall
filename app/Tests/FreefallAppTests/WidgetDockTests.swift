@@ -37,6 +37,18 @@ struct WidgetDockTests {
 }
 
 struct AnswerLayoutTests {
+    @Test func oneDismissClearsVisibleAndQueuedLines() {
+        var buffer = CaptionBuffer()
+        buffer.pending = ["가","나","다","라","마"]
+        for _ in 0..<4 { _ = buffer.advance() }
+        #expect(buffer.visible == ["나","다","라"])
+        buffer.clear()
+        #expect(buffer.visible.isEmpty)
+        #expect(buffer.advance() == nil)
+        buffer.pending.append("다음 답변")
+        #expect(buffer.advance() == "다음 답변")
+        #expect(buffer.visible == ["다음 답변"])
+    }
     @Test func sentencesAndWrapping() {
         let text = "검색했어요. 창을 열었어요. 결과는 3.14입니다."
         #expect(AnswerLayout.lines(text, limit: 620) == ["검색했어요.", "창을 열었어요.", "결과는 3.14입니다."])
