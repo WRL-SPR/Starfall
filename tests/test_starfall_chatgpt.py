@@ -36,8 +36,8 @@ def session(provider="chatgpt:", capabilities=("ax.query", "ax.elements", "frame
 
 def test_codex_inside_the_chatgpt_app_is_looked_for_last():
     dirs = chatgpt._candidate_dirs(Path("/home/x"))
-    assert dirs[0] == "/home/x/.local/bin"
-    assert dirs[-2:] == [f"{a}/{chatgpt.CHATGPT_APP_CODEX}" for a in ("/Applications", "/home/x/Applications")]
+    assert dirs[0] == str(Path("/home/x/.local/bin"))
+    assert dirs[-2:] == [str(Path(a, chatgpt.CHATGPT_APP_CODEX)) for a in ("/Applications", "/home/x/Applications")]
 
 
 @pytest.mark.parametrize(

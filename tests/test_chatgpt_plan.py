@@ -3,6 +3,7 @@
 import asyncio
 import json
 import stat
+import sys
 import threading
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -77,6 +78,11 @@ class OpenAI:
         return show
 
 
+posix_only = pytest.mark.skipif(
+    sys.platform == "win32", reason="POSIX file modes and flock; the Mac app does not run there"
+)
+
+
 @pytest.fixture
 def openai(tmp_path, monkeypatch):
     server = OpenAI()
@@ -88,6 +94,7 @@ def openai(tmp_path, monkeypatch):
     return server
 
 
+@posix_only
 def test_first_sign_in_registers_and_keeps_the_tokens_private(openai, capsys):
     cp.login(show=openai.browser())
     q = openai.query
@@ -171,6 +178,7 @@ def test_without_the_plan_permission_it_is_not_signed_in_and_asks_again(openai):
     assert openai.query["prompt"] == "consent" and cp.signed_in()
 
 
+@posix_only
 def test_renewal_happens_once_for_two_callers(openai):
     cp.login(show=openai.browser())
     data = cp.load()
