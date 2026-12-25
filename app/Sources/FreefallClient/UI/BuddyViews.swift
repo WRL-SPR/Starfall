@@ -270,7 +270,7 @@ public struct ConfirmPill: View {
     }
 }
 
-/// Claude Code's question before it sees the screen or acts (`Confirm.asks`).
+/// The question before Claude Code does something that cannot be undone (`Confirm.asks`).
 /// Like the pill, no Return shortcut: Esc declines, and so does running out of time.
 struct AskPanel: View {
     let summary: String

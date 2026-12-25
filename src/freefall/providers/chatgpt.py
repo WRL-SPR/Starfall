@@ -168,6 +168,9 @@ _TRUSTED_GIDS = {0, 80}  # wheel, admin
 _SYSTEM_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
 
 
+CHATGPT_APP_CODEX = "ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS"
+
+
 def _candidate_dirs(home: Path) -> list[str]:
     """Where `codex` usually lives. Searched before PATH, so an earlier PATH
     folder cannot shadow a normal install."""
@@ -181,7 +184,8 @@ def _candidate_dirs(home: Path) -> list[str]:
         str(home / ".cargo/bin"),
     ]
     dirs += sorted(glob(str(home / ".nvm/versions/node/*/bin")), reverse=True)
-    return dirs
+    # The ChatGPT app brings its own Codex, signed in with the app: nothing to install.
+    return dirs + [str(apps / CHATGPT_APP_CODEX) for apps in (Path("/Applications"), home / "Applications")]
 
 
 def ownership_issue() -> str | None:

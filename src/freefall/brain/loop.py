@@ -566,7 +566,8 @@ def browser_lookup_request(task: str) -> bool:
 
 def search_page(text: str) -> bool:
     try:
-        url = urlsplit(text)
+        # `Safari https://...` opens the link in the browser named.
+        url = urlsplit(re.sub(r"^[^:/]{1,60}? (?=https://)", "", text))
         if url.scheme != 'https' or url.username or url.password:
             return False
         if url.hostname == 'search.naver.com':
@@ -693,6 +694,8 @@ class Brain:
         self.transcript: list[str] = []
         self.hints: list[str] = []
         self.browser_lookup = False
+        self.shows_app = False  # the frames show the app worked in, also behind others
+        self.shortcuts = ""  # the keyboard shortcuts in that app's own menus
         self.search_ack_at = None
         # Hints that go to the model but stay out of run logs (the user's memory).
         self.private_hints: list[str] = []
@@ -1866,7 +1869,7 @@ class Brain:
                 self._opened = None
             else:
                 self._opened = res.opened_app or cmd.args["text"]
-            if self.cfg.background and res.opened_kind == "app":
+            if self.cfg.background and res.opened_kind == "app" and not self.shows_app:
                 # Background never brings an app forward, so the next
                 # screenshot still shows the old app in front. Without this a
                 # model opened the app again and again ("switch to safari"
@@ -2129,10 +2132,10 @@ class Brain:
             notes=self.tasks.notes(a.id) if a and a.status != "done" else [],  # notes(None) includes every task
             transcript=self.transcript,
             cursor_px=cursor_px,
-            hints=self.hints,
+            hints=[*self.hints, self.shortcuts] if self.shortcuts else self.hints,
             dry_run=self.cfg.dry_run,
             space=self.space,
-            elements=table.lines(self.space) if table else None,
+            elements=table.lines(self.space, onoff=self.shows_app) if table else None,
             elements_truncated=bool(table and table.truncated),
             guide=self.cfg.guide,
             app_notes=self.app_notes.for_app(self.notes_app()) if self.app_notes else None,
@@ -2140,7 +2143,7 @@ class Brain:
         context = build_context(**parts)
         # Private hints (the user's memory) and per-app notes reach the model but never the run log.
         logged = build_context(
-            **{**parts, "hints": [h for h in self.hints if h not in self.private_hints], "app_notes": None}
+            **{**parts, "hints": [h for h in parts["hints"] if h not in self.private_hints], "app_notes": None}
         )
         self.feedback = []
         images = list(frames) + self.extra_images
@@ -2213,9 +2216,13 @@ class Brain:
         # skipped like lines after `done`; the turn goes on.
         rejected = False
         skipped: list[str] = []
+        # `open` then `wait`: what opened is only on the next screenshot, so a
+        # report in the same reply is about a screen the model never saw
+        # ("could not see the page"). The reply ends there and the turn goes on.
+        opened = waited = False
 
         def handle(parsed: list, now: float, ls: float | None) -> None:
-            nonlocal n_cmds, done_queued, rejected
+            nonlocal n_cmds, done_queued, rejected, opened, waited
             pt = getattr(self.provider, "timing", None)
             headers_t = _mono_to_session(self.clock, getattr(pt, "headers_at", None))
             for p in parsed:
@@ -2249,6 +2256,18 @@ class Brain:
                     self._log("rejected", raw=p.raw, reason=p.reason)
                     rejected = True
                     continue
+                if waited and p.verb in ("say", "answer", "done") and self.cfg.app_client and self.cfg.background:
+                    self.print(f"looks first: {p.raw}")
+                    self._log("looks_first", turn=turn, raw=p.raw)
+                    self.feedback.append("What you opened is on this new screenshot. Look at it and go on with the task.")
+                    rejected = True
+                    continue
+                if p.verb == "open":
+                    opened, waited = True, False
+                elif p.verb == "wait":
+                    waited = opened
+                elif p.verb != "note":
+                    opened = waited = False
                 n_cmds += 1
                 self._turn_commands = n_cmds  # a line went to the dispatcher: this turn is never planned again
                 t = ActionTiming(

@@ -20,6 +20,9 @@ public struct OSEvent: Equatable, Sendable {
     public var dx: Int = 0
     public var dy: Int = 0
     public var ms: Int = 0
+    /// A scroll's distance in points (as `dx`, `dy`: negative goes down). A
+    /// line is 40 points in a browser and 10 in a native app.
+    public var pointsX = 0, pointsY = 0
 
     public init(_ kind: Kind, x: Double? = nil, y: Double? = nil, button: MouseButton = .left, clickState: Int = 1,
                 key: String? = nil, flags: UInt64 = 0, text: String? = nil, dx: Int = 0, dy: Int = 0, ms: Int = 0)
@@ -75,6 +78,22 @@ public struct HeldState: Equatable, Sendable {
 }
 
 public enum EventPlanner {
+    /// A scroll as a hand does it: small steps, one per frame, that slow down
+    /// towards the end and add up to exactly the distance asked for.
+    public static func glide(_ x: Int, _ y: Int) -> [(x: Int, y: Int)] {
+        let far = max(abs(x), abs(y))
+        guard far > 0 else { return [] }
+        let n = min(18, max(6, far / 50))
+        var out: [(x: Int, y: Int)] = [], sent = (x: 0, y: 0)
+        for i in 1...n {
+            let left = 1 - Double(i) / Double(n), done = 1 - left * left
+            let now = (x: Int((Double(x) * done).rounded()), y: Int((Double(y) * done).rounded()))
+            if now != sent { out.append((now.x - sent.x, now.y - sent.y)) }
+            sent = now
+        }
+        return out
+    }
+
     public static let scrollPxPerLine = 40
     public static let typeChunk = 20  // CGEventKeyboardSetUnicodeString takes up to 20 UTF-16 units
 
@@ -122,7 +141,13 @@ public enum EventPlanner {
                 let l = -Int((Double(d) / Double(scrollPxPerLine)).rounded())
                 return l != 0 ? l : (d > 0 ? -1 : 1)
             }
-            return [OSEvent(.mouseMove, x: gx, y: gy, flags: f), OSEvent(.scroll, x: gx, y: gy, flags: f, dx: lines(dx), dy: lines(dy))]
+            var wheel = OSEvent(.scroll, x: gx, y: gy, flags: f, dx: lines(dx), dy: lines(dy))
+            if f == 0 {  // with Command or Control held, each event is a zoom step
+                let (ax, ay) = try g(0, 0), (bx, by) = try g(100, 100)
+                wheel.pointsX = -Int((Double(dx) * (bx - ax) / 100).rounded())
+                wheel.pointsY = -Int((Double(dy) * (by - ay) / 100).rounded())
+            }
+            return [OSEvent(.mouseMove, x: gx, y: gy, flags: f), wheel]
         case .type(let text):
             var evs: [OSEvent] = []
             var chunk = ""

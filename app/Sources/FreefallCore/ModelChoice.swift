@@ -43,7 +43,7 @@ public enum ModelChoice {
         let why = p.scripted ? demoNotice : "\(p.name) needs a key before it can work."
         if chatgpt.usable {
             return Offer(provider: ChatGPTPlan.providerName, title: "Use my ChatGPT plan",
-                         note: why + " You are signed in to ChatGPT in the Codex CLI, so Freefall can use that plan with no API key.")
+                         note: why + " You are signed in with ChatGPT, so Freefall can use that plan with no API key.")
         }
         if let ready = BrainLaunch.providers.first(where: { q in q.keyAccount.map(keySaved) ?? false }) {
             return Offer(provider: ready.name, title: "Use \(ready.name)",
@@ -80,10 +80,14 @@ public enum ModelChoice {
     /// A pulled Ollama model that can see the screen: the Local default when
     /// it is pulled, else the first that looks like a vision model.
     public static func visionModel(_ pulled: [String]) -> String? {
+        visionModels(pulled).first
+    }
+
+    /// All of them, the Local default first.
+    public static func visionModels(_ pulled: [String]) -> [String] {
         let names = pulled.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         let local = BrainLaunch.provider(named: "Local").defaultModel
-        if names.contains(local) { return local }
-        return names.first { n in visionHints.contains { n.lowercased().contains($0) } }
+        return names.filter { $0 == local } + names.filter { n in n != local && visionHints.contains { n.lowercased().contains($0) } }
     }
 
     /// Providers with a key, in the Settings order.

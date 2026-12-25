@@ -1827,7 +1827,7 @@ _PAYMENT_NAMES = (
     r"\border (?:it )?again\b|"
     r"\babonnier|s'abonner|s’abonner|\babonne[rz]\b|\bsuscri(?:bir|be|ba)|\bassine\b|\babbonati\b|\babbonarsi\b|"
     r"\babonneren\b|\bsubskryb|\bprenumerera|\bpredplat|\belofizet|\bberlangganan|\babone ol|[dđ]ang ky goi|"
-    r"подписаться|оформить подписку|اشترك|सदस्यता ल|订阅|訂閱|購読|구독|"
+    r"подписаться|оформить подписку|اشترك|सदस्यता ल|订阅|訂閱|購読|(?<!을\(를\) )구독(?!자 ?(?:수|[0-9]))|"
     r"\bmieten\b|\bausleihen\b|\blouer\b|\balquilar\b|\balugar\b|\bnoleggia|\bhuren\b|\bwypozycz|\bkirala\b|"
     r"\bsewa\b|\bhyr\b|\bvuokraa\b|\bpujcit\b|\bkolcsonz|\bthue\b|арендовать|взять напрокат|استئجار|"
     r"किराए पर|租用|租借|レンタル|대여|"

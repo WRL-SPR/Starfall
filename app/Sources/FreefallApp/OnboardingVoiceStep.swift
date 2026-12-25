@@ -47,6 +47,7 @@ extension OnboardingView {
             }
         }
         .onAppear { if !isStatic { speech.refresh() } }
+        .task { if !isStatic { await speech.lookForApple(AppleSpeech.locale(voiceLanguage: state.voiceLanguage)) } }
     }
 
     var voiceNote: String {
@@ -69,6 +70,10 @@ extension OnboardingView {
                     .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
             }
             VStack(spacing: 0) {
+                if speech.apple == .ready {
+                    appleSpeechRow
+                    Rectangle().fill(OB.line).frame(height: 1).padding(.leading, 14)
+                }
                 ForEach(Array(LocalSpeechModel.all.enumerated()), id: \.element.id) { i, m in
                     if i > 0 { Rectangle().fill(OB.line).frame(height: 1).padding(.leading, 14) }
                     speechRow(m)
@@ -88,6 +93,30 @@ extension OnboardingView {
             : "Your voice stays on this Mac, so Live mode stays off. The text of what you say still goes to your model."
     }
 
+    /// macOS's own model: nothing to download.
+    var appleSpeechRow: some View {
+        let inUse = state.speechModel == LocalSpeechModel.apple.id
+        return HStack(spacing: 12) {
+            Image(systemName: inUse ? "checkmark.circle.fill" : "waveform")
+                .font(.system(size: 15, weight: .semibold)).foregroundStyle(inUse ? OB.accentText : OB.ink2)
+                .frame(width: 22).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(sfText("Built into macOS (recommended)")).font(.system(.body, weight: .semibold)).foregroundStyle(OB.ink)
+                Text(sfText(LocalSpeechModel.apple.note)).font(.callout).foregroundStyle(OB.ink2)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 8)
+            if inUse {
+                OBStatusTag(on: true, onText: "In use").obLabel("Speech built into macOS: in use")
+            } else {
+                Button("Use") { state.speechModel = LocalSpeechModel.apple.id }
+                    .buttonStyle(OBSecondaryButton())
+                    .obControl("Use the speech built into macOS", hint: "Already on this Mac. Turns your speech into text here.")
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+    }
+
     func speechRow(_ m: LocalSpeechModel) -> some View {
         let s = speech.state(m.id)
         let inUse = state.speechModel == m.id && s == .ready
@@ -99,7 +128,7 @@ extension OnboardingView {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(m.name).font(.system(.body, weight: .semibold)).foregroundStyle(OB.ink)
-                    Text(m.isDefault ? "Recommended · \(m.size)" : m.size).font(.callout).foregroundStyle(OB.ink2)
+                    Text(m.isDefault && speech.apple != .ready ? "Recommended · \(m.size)" : m.size).font(.callout).foregroundStyle(OB.ink2)
                 }
                 if case .downloading(let p) = s {
                     HStack(spacing: 8) {

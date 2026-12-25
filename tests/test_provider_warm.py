@@ -92,7 +92,7 @@ async def run_task(ws, text="open a new Safari tab"):
 
 
 def config(codex):
-    return Config(provider="chatgpt:", decider="local", codex_bin=codex.exe, data_dir=str(codex.home / "data"))
+    return Config(provider="codex:", decider="local", codex_bin=codex.exe, data_dir=str(codex.home / "data"))
 
 
 START_S = 2.0  # the stub app-server's injected start
