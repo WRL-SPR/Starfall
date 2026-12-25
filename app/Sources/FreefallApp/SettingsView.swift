@@ -221,6 +221,16 @@ struct SettingsView: View {
 
     var models: some View {
         Form {
+            Section(header: FormHeader(sfText("Widget assistant"))) {
+                Picker(sfText("Voice and text"), selection: $state.claudeWidget) {
+                    Text(state.provider.contains("Codex") || state.provider.contains("ChatGPT") ? "ChatGPT" : state.provider).tag(false)
+                    Text("Claude Code").tag(true)
+                }
+                .disabled(state.live || state.listening || state.conversation || state.claudeTicket != nil)
+                if state.claudeWidget {
+                    Text(sfText("Claude Code opens in Terminal for each request. Local speech only. Review sharing and actions there.")).font(T.caption)
+                }
+            }
             brainSection
             Section(header: FormHeader(sfText("API keys"))) {
                 Picker(sfText("Key"), selection: $keyAccount) {

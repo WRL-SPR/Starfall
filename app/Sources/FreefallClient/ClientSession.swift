@@ -633,9 +633,18 @@ public final class ClientSession {
     /// Push to talk released. Carries the pointer at that moment, so a spoken
     /// "click" (an instant command) lands where the user points. Typed text
     /// carries none: the pointer is then on the popover, not on the app.
-    public func endAudio() {
+    public func queueClaude(_ text: String, ticket: String) {
+        resumeInput()
+        send("starfall.queue", ["text": text, "ticket": ticket])
+    }
+
+    public func endAudio(claudeTicket: String? = nil) {
         wakeCapture()
         talk.end()
+        if let claudeTicket {
+            send("starfall.audio", ["ticket": claudeTicket])
+            return
+        }
         let p = Displays.pointer
         send(EventType.inputAudioEnd, ["pointer": ClientState.Point(x: Double(p.x).rounded(), y: Double(p.y).rounded())])
     }
@@ -1100,6 +1109,8 @@ public final class ClientSession {
                 if let e = l.error { overlay?.model.showError(e) }
                 events.liveState(l)
             }
+        case "starfall.widget":
+            if !stopped, let t = try? env.payload(LiveTranscript.self) { events.liveTranscript(t) }
         case "speech.caption":
             if let t = try? env.payload(LiveTranscript.self) { events.liveTranscript(t) }
         case EventType.liveTranscript:

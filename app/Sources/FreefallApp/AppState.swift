@@ -192,6 +192,66 @@ final class AppState: ObservableObject {
     @Published var showWidget = UserDefaults.standard.object(forKey: "starfall.showWidget") as? Bool ?? true {
         didSet { UserDefaults.standard.set(showWidget, forKey: "starfall.showWidget") }
     }
+    @Published var claudeWidget = UserDefaults.standard.bool(forKey: "starfall.claudeWidget") {
+        didSet {
+            if claudeWidget != oldValue {
+                if claudeTicket != nil || listening || conversation { stop() }
+                UserDefaults.standard.set(claudeWidget, forKey: "starfall.claudeWidget")
+            }
+        }
+    }
+    @Published private(set) var claudeTicket: String?
+    private var claudeTimeout: DispatchWorkItem?
+
+    private func clearClaude() {
+        claudeTimeout?.cancel()
+        claudeTimeout = nil
+        claudeTicket = nil
+    }
+
+    private func prepareClaude() -> String? {
+        guard claudeTicket == nil, effectiveMode == .background, forcedMode == nil,
+              disclosureAccepted, status == .connected, session != nil, !live else {
+            subtitle = Caption(title: "Claude", text: sfText("Claude Code needs an idle background connection."), point: nil)
+            return nil
+        }
+        let id = UUID().uuidString
+        claudeTicket = id
+        let timeout = DispatchWorkItem { [weak self] in
+            guard let self, self.claudeTicket == id else { return }
+            self.stop()
+            self.subtitle = Caption(title: "Claude", text: sfText("Claude request expired. Check Terminal."), point: nil)
+        }
+        claudeTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 300, execute: timeout)
+        overlay.model.set(state: .thinking)
+        return id
+    }
+
+    private func openClaudeWidget(_ id: String) {
+        guard let script = Bundle.main.url(forResource: "Starfall-Claude", withExtension: "command"),
+              UUID(uuidString: id) != nil else { stop(); return }
+        do {
+            let folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+                .appendingPathComponent("Starfall Launch")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            let file = folder.appendingPathComponent(id + ".command")
+            let path = script.path.replacingOccurrences(of: "'", with: "'\\''")
+            // No user text or credentials in the launcher or process arguments.
+            let body = "#!/bin/zsh -f\n/bin/rm -f -- \"$0\"\nexec '\(path)' '\(id)'\n"
+            try Data(body.utf8).write(to: file, options: .withoutOverwriting)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+            NSWorkspace.shared.open([file], withApplicationAt: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"), configuration: NSWorkspace.OpenConfiguration()) { [weak self] _, error in
+                if let error {
+                    DispatchQueue.main.async {
+                        if self?.claudeTicket == id { self?.stop() }
+                        NSApp.presentError(error)
+                    }
+                }
+            }
+        } catch { stop(); NSApp.presentError(error) }
+    }
+
     @Published var interfaceLanguage = InterfaceLanguage.current {
         didSet {
             UserDefaults.standard.set(interfaceLanguage.rawValue, forKey: InterfaceLanguage.key)
@@ -1025,6 +1085,7 @@ final class AppState: ObservableObject {
             // Only a connection that was up, or a retry, recovers by itself:
             // a session refused before it opened (Drive without Input
             // Monitoring) would only fail again.
+            self.clearClaude()
             self.endConversation()
             let lost = self.status == .connected || self.reconnectAttempt > 0
             self.status = .unreachable(why)
@@ -1038,7 +1099,18 @@ final class AppState: ObservableObject {
             if !l.on && self.live { self.endLive(notify: false) }
         }
         s.endConversation = { [weak self] in self?.stopVoiceInput() }
-        s.events.liveTranscript = { [weak self] t in
+        s.events.liveTranscript = { [weak self, weak s] t in
+            if let self, let s, self.session === s, let id = self.claudeTicket {
+                if t.role == "ready:" + id { self.openClaudeWidget(id); return }
+                if t.role == "answer:" + id {
+                    self.clearClaude()
+                    self.overlay.model.set(state: .idle)
+                    self.subtitle = Caption(title: "답변", text: t.text, point: nil)
+                    self.showAnswer(t.text)
+                    return
+                }
+            }
+            if t.role.contains(":") { return }
             guard let self, t.final == true || self.listening || self.live else { return }
             let user = t.role == "user"
             if user && self.conversation && self.listening && t.final != true {
@@ -1063,6 +1135,7 @@ final class AppState: ObservableObject {
             self?.commandDone(c, out)
         }
         s.events.error = { [weak self] e in
+            self?.clearClaude()
             self?.endConversation()
             if e.code == "insert" || e.code == "bad_event" { self?.insertFinished(ok: false, dryRun: false) }
             // The overlay shows the short line (ClientSession); when that
@@ -1081,6 +1154,12 @@ final class AppState: ObservableObject {
     func ask(_ text: String, replay: Bool = false) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
+        if claudeWidget && !replay && forcedMode == nil {
+            guard let id = prepareClaude() else { return }
+            session?.queueClaude(t, ticket: id)
+            draft = ""
+            return
+        }
         // Name a missing permission now, instead of sending a request no frame can follow.
         if let problem = checkReadiness(for: .typed) {
             notify(CompanionNotice(short: problem.short, full: problem.full), state: .error)
@@ -1223,6 +1302,7 @@ final class AppState: ObservableObject {
     }
 
     private func stopVoiceInput() {
+        clearClaude()
         endConversation()
         if live { endLive(notify: true) }
         if listening {
@@ -1464,6 +1544,10 @@ final class AppState: ObservableObject {
 
     func startListening(automatic: Bool = false) {
         guard automatic == conversation else { return }
+        if claudeWidget && (!voiceKeptLocal || effectiveMode != .background || claudeTicket != nil || status != .connected || forcedMode != nil) {
+            subtitle = Caption(title: "Claude", text: sfText("Claude voice needs local speech and background mode."), point: nil)
+            return
+        }
         detector = TurnDetector()
         session?.stopSpeaking()  // the talk shortcut silences Freefall at once
         guard !listening, !live else { return }
@@ -1496,6 +1580,12 @@ final class AppState: ObservableObject {
         mic.stop()
         endAudioCapture()
         listening = false
+        if claudeWidget {
+            endConversation()
+            guard let id = prepareClaude() else { session?.discardTalk(); return }
+            session?.endAudio(claudeTicket: id)
+            return
+        }
         session?.endAudio()
         overlay.model.set(state: .thinking)
     }

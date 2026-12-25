@@ -355,10 +355,13 @@ final class VoiceWidget {
         let model = state.overlay.model
         updates = state.$listening.combineLatest(model.$state, model.$confirm.map { $0 != nil }.removeDuplicates(), state.$live)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] listening, phase, confirming, live in
+            .combineLatest(state.$claudeTicket)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] values, ticket in
+                let (listening, phase, confirming, live) = values
                 guard let self else { return }
-                let busy = phase == .thinking || phase == .working || phase == .waiting || (self.state.conversation && !listening)
-                let title = confirming ? "승인 대기" : live ? "Live" : listening ? "듣는 중" :
+                let busy = ticket != nil || phase == .thinking || phase == .working || phase == .waiting || (self.state.conversation && !listening)
+                let title = ticket != nil ? "Claude Code" : confirming ? "승인 대기" : live ? "Live" : listening ? "듣는 중" :
                     phase == .thinking ? "생각 중" : phase == .working ? "작업 중" :
                     phase == .waiting ? "입력 대기" : busy ? "처리 중" : phase == .error ? "다시 시도" : "음성 명령"
                 let icon = confirming ? "hand.raised.fill" : listening || live ? "waveform" :
@@ -450,7 +453,7 @@ private struct ConversationBar: View {
                         .onAppear { DispatchQueue.main.async { focused = true } }
                 } else {
                     Button(action: edit) {
-                        Text(verbatim: ui.icon == "mic.fill" ? (state.draft.isEmpty ? sfText("How can I help?") : state.draft) : ui.title)
+                        Text(verbatim: ui.icon == "mic.fill" ? (state.draft.isEmpty ? (state.claudeWidget ? "Claude Code" : sfText("How can I help?")) : state.draft) : ui.title)
                             .lineLimit(1).foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }.help(sfText("Click to type"))

@@ -319,6 +319,7 @@ class Session:
         self.status = "Listening"
         self.fresh_after = None
         self.capture = None
+        self.widget_request = None
         self.transcription = None
         # Transcribes push to talk in the pause before the keys are released
         # (audio/early.py); one per recording, handed to listen() at the end.
@@ -768,6 +769,34 @@ class Session:
         log(f"push to talk: {short} {redact(detail)}" if detail != short else f"push to talk: {short}")
         await self.emit("error", code="audio", message=short, **({"speech_fallback": True} if fallback else {}))
 
+    async def queue_widget(self, ticket, text):
+        if not isinstance(ticket, str) or str(uuid.UUID(ticket)).upper() != ticket:
+            raise ValueError("invalid widget request")
+        if not isinstance(text, str) or not text.strip() or len(text) > 12000:
+            raise ValueError("invalid widget text")
+        if self.mode != "background" or self.guard_tripped() or self.turn_busy():
+            raise ValueError("background session is not ready")
+        self.widget_request = (ticket, text, time.monotonic() + 300)
+        await self.emit("starfall.widget", role="ready:" + ticket, text="", final=True)
+
+    async def widget_voice(self, ticket, pcm, early):
+        try:
+            if not is_local(self.cfg.stt):
+                raise ValueError("Local speech required")
+            text = await early.take() if early is not None else None
+            if text is None:
+                text = await self.transcribe(pcm) if heard_speech(pcm, 24000) else ""
+            text = clean_transcript(text)
+            if not text:
+                raise ValueError("No speech heard")
+            if is_stop(text):
+                await self.stop()
+                await self.emit("starfall.widget", role="answer:" + ticket, text="중지됨", final=True)
+                return
+            await self.queue_widget(ticket, text)
+        except Exception:
+            await self.emit("error", code="audio", message="Check local speech and background mode")
+
     async def receive(self, msg):
         if isinstance(msg, bytes):
             self.media(msg)
@@ -809,7 +838,9 @@ class Session:
             case "input.audio.discard":
                 self.drop_audio()
                 self.audio_overflow = False
-            case "input.audio.end":
+            case "starfall.queue":
+                await self.queue_widget(d["ticket"], d["text"])
+            case "input.audio.end" | "starfall.audio":
                 if self.audio_overflow:
                     self.audio_overflow = False
                     self.drop_audio()
@@ -834,7 +865,10 @@ class Session:
                 self.request_pointer = _point(d.get("pointer"))
                 self.reset_caption()
                 early, self.early = self.early, None
-                self.transcription = asyncio.create_task(self.listen(bytes(self.audio), early))
+                if event["type"] == "starfall.audio":
+                    self.transcription = asyncio.create_task(self.widget_voice(d["ticket"], bytes(self.audio), early))
+                else:
+                    self.transcription = asyncio.create_task(self.listen(bytes(self.audio), early))
                 self.audio.clear()
             case "input.text.append":
                 replay = d.get("replay", False)
@@ -1751,6 +1785,7 @@ class Session:
         return self.job
 
     async def stop(self, notify=True):
+        self.widget_request = None
         self.stopping = True
         try:
             cancelled = []
@@ -1803,6 +1838,19 @@ class Session:
             await self.stop(False)
 
     async def call(self, op, **args):
+        if op in {"widget_input", "widget_answer"} or "widget_id" in args:
+            item = self.widget_request
+            if not item or item[0] != args.get("widget_id") or time.monotonic() >= item[2]:
+                raise ValueError("Stopped or expired Starfall request")
+            if op == "widget_input":
+                return item[1]
+            if op == "widget_answer":
+                answer = args.get("answer")
+                if not isinstance(answer, str) or not answer.strip() or len(answer) > 8000:
+                    raise ValueError("Invalid answer")
+                self.widget_request = None
+                await self.emit("starfall.widget", role="answer:" + item[0], text=answer, final=True)
+                return "Delivered"
         if op == "starfall_status":
             return dict(mode=self.mode, connected=self.ws is not None, busy=self.turn_busy(), session=self.id)
         if op == "starfall_observe":

@@ -2,6 +2,7 @@
 import asyncio
 import json
 import time
+import os
 
 from freefall.server import socket_path
 from mcp.server.fastmcp import FastMCP
@@ -9,9 +10,12 @@ from mcp.types import ImageContent, TextContent
 
 mcp = FastMCP("Starfall")
 last = None
+widget_id = os.environ.get("STARFALL_WIDGET_ID")
 
 
 async def request(op, **data):
+    if widget_id:
+        data["widget_id"] = widget_id
     async with asyncio.timeout(40):
         reader, writer = await asyncio.open_unix_connection(socket_path(8765), limit=16 << 20)
         try:
@@ -56,6 +60,18 @@ async def act(command: str) -> list[str]:
             or command.partition(" ")[0] not in {"click", "double", "scroll", "press", "type"}):
         raise ValueError("Unsupported action")
     return await request("starfall_act", session=prior[1], size=prior[2], lines=[command])
+
+
+if widget_id:
+    @mcp.tool()
+    async def widget_input() -> str:
+        """Read this single user request from the Starfall widget. No screen access."""
+        return await request("widget_input")
+
+    @mcp.tool()
+    async def widget_answer(answer: str) -> str:
+        """Return the final answer or failure summary to the widget, ending this request."""
+        return await request("widget_answer", answer=answer)
 
 
 if __name__ == "__main__":
