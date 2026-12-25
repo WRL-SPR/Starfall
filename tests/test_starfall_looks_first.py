@@ -29,7 +29,9 @@ def test_a_report_after_open_and_wait_needs_a_look(monkeypatch, report):
     assert "What you opened is on this new screenshot" in provider.calls[1]["messages"][1].content
 
 
-@pytest.mark.parametrize("script", ['open "Notes"\ndone "Opened."\n', 'open "Notes"\nwait 10\npress cmd+n\ndone "New note."\n'])
+@pytest.mark.parametrize(
+    "script", ['open "Notes"\ndone "Opened."\n', 'open "Notes"\nwait 10\npress cmd+n\ndone "New note."\n']
+)
 def test_plain_opens_and_whole_runs_stay_one_turn(monkeypatch, script):
     result, _ = run(monkeypatch, [script], "go")
     assert result.status == "done" and result.turns == 1

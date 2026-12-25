@@ -27,8 +27,11 @@ class OpenAI:
         self.calls, self.query, self.scope = [], {}, cp.SCOPES
         self.sub, self.sign, self.claims, self.token_error, self.revoke = "user-1", KEY, {}, None, [200]
         self.models = [dict(slug="gpt-hidden", visibility="hide"), dict(slug="gpt-6.3-astra", visibility="list")]
-        self.reply = (200, 'data: {"type":"response.output_text.delta","delta":"done \\"hi\\"\\n"}\n\n'
-                           'data: {"type":"response.completed","response":{"usage":{"input_tokens":5,"output_tokens":2}}}\n\n')
+        self.reply = (
+            200,
+            'data: {"type":"response.output_text.delta","delta":"done \\"hi\\"\\n"}\n\n'
+            'data: {"type":"response.completed","response":{"usage":{"input_tokens":5,"output_tokens":2}}}\n\n',
+        )
 
     def __call__(self, req: httpx.Request) -> httpx.Response:
         url, form = str(req.url), {k: v[0] for k, v in parse_qs(req.content.decode("latin-1")).items()}
@@ -44,8 +47,18 @@ class OpenAI:
             n, now = len(self.calls), int(time.time())
             out = dict(access_token=f"at-{n}", refresh_token=f"rt-{n}", expires_in=3600, scope=self.scope)
             if form["grant_type"] == "authorization_code":
-                claims = dict(iss=cp.ISSUER, aud=form["client_id"], sub=self.sub, email="a@example.com", iat=now,
-                              exp=now + 600, nonce=self.query["nonce"]) | self.claims
+                claims = (
+                    dict(
+                        iss=cp.ISSUER,
+                        aud=form["client_id"],
+                        sub=self.sub,
+                        email="a@example.com",
+                        iat=now,
+                        exp=now + 600,
+                        nonce=self.query["nonce"],
+                    )
+                    | self.claims
+                )
                 out["id_token"] = jwt.encode(claims, self.sign, algorithm="RS256", headers={"kid": "k1"})
             return httpx.Response(200, json=out)
         if url == f"{cp.API}/models":
@@ -109,12 +122,15 @@ def test_another_account_never_replaces_the_first(openai):
     assert cp.signed_in()["subject"] == "user-2" and set(cp.load()["accounts"]) == {"oaiapp_1", "oaiapp_2"}
 
 
-@pytest.mark.parametrize("answer, why", [
-    (dict(error="access_denied", code=None), "not allowed"),
-    (dict(client_id=None), "registering"),
-    (dict(client_id=cp.NEW_CLIENT), "registering"),
-    (dict(iss="https://evil.example"), "did not come from OpenAI"),
-])
+@pytest.mark.parametrize(
+    "answer, why",
+    [
+        (dict(error="access_denied", code=None), "not allowed"),
+        (dict(client_id=None), "registering"),
+        (dict(client_id=cp.NEW_CLIENT), "registering"),
+        (dict(iss="https://evil.example"), "did not come from OpenAI"),
+    ],
+)
 def test_a_bad_answer_is_refused_before_the_code_is_used(openai, answer, why):
     with pytest.raises(cp.SignInError, match=why):
         cp.login(show=openai.browser(**answer))
@@ -128,10 +144,16 @@ def test_an_answer_with_another_state_is_ignored(openai, monkeypatch):
     assert not openai.calls
 
 
-@pytest.mark.parametrize("change", [
-    dict(sign=OTHER), dict(claims=dict(nonce="x")), dict(claims=dict(aud="oaiapp_x")),
-    dict(claims=dict(iss="https://evil.example")), dict(claims=dict(exp=1)),
-])
+@pytest.mark.parametrize(
+    "change",
+    [
+        dict(sign=OTHER),
+        dict(claims=dict(nonce="x")),
+        dict(claims=dict(aud="oaiapp_x")),
+        dict(claims=dict(iss="https://evil.example")),
+        dict(claims=dict(exp=1)),
+    ],
+)
 def test_an_id_token_that_is_not_ours_is_refused(openai, change):
     vars(openai).update(change)
     with pytest.raises(cp.SignInError, match="ID token"):
@@ -163,7 +185,9 @@ def test_renewal_happens_once_for_two_callers(openai):
     assert renewals[0]["grant_type"] == "refresh_token" and renewals[0]["client_id"] == "oaiapp_1"
 
 
-@pytest.mark.parametrize("code, kept", [("invalid_grant", False), ("refresh_token_reused", False), ("server_error", True)])
+@pytest.mark.parametrize(
+    "code, kept", [("invalid_grant", False), ("refresh_token_reused", False), ("server_error", True)]
+)
 def test_only_a_dead_token_is_dropped(openai, code, kept):
     cp.login(show=openai.browser())
     data = cp.load()
@@ -208,10 +232,16 @@ def test_the_default_prefers_the_screen_model(openai):
     assert json.loads(openai.calls[-1][2].content)["model"] == cp.PREFERRED_MODEL
 
 
-@pytest.mark.parametrize("reply", [
-    (429, '{"error":{"code":"subscription_sharing_usage_limit_exceeded","message":"x"}}'),
-    (200, 'data: {"type":"response.failed","response":{"error":{"code":"subscription_sharing_usage_limit_exceeded"}}}\n\n'),
-])
+@pytest.mark.parametrize(
+    "reply",
+    [
+        (429, '{"error":{"code":"subscription_sharing_usage_limit_exceeded","message":"x"}}'),
+        (
+            200,
+            'data: {"type":"response.failed","response":{"error":{"code":"subscription_sharing_usage_limit_exceeded"}}}\n\n',
+        ),
+    ],
+)
 def test_a_plan_limit_points_to_the_usage_page(openai, reply):
     cp.login(show=openai.browser())
     openai.reply = reply
@@ -233,9 +263,14 @@ def test_models_for_the_menu(openai, capsys):
     assert capsys.readouterr().out == "gpt-6.3-astra\tgpt-6.3-astra\nm-2\tM 2\n"
 
 
-@pytest.mark.parametrize("written, used", [
-    ("chatgpt:", "chatgpt:gpt-6.2-sol"), ("chatgpt:default", "chatgpt:gpt-6.2-sol"), ("chatgpt:gpt-6-luna", "chatgpt:gpt-6-luna"),
-])
+@pytest.mark.parametrize(
+    "written, used",
+    [
+        ("chatgpt:", "chatgpt:gpt-6.2-sol"),
+        ("chatgpt:default", "chatgpt:gpt-6.2-sol"),
+        ("chatgpt:gpt-6-luna", "chatgpt:gpt-6-luna"),
+    ],
+)
 def test_the_model_picked_in_the_app_counts_unless_the_file_names_one(tmp_path, written, used):
     from freefall.config import load_config
 

@@ -1,4 +1,5 @@
 """Session-scoped local tools for interactive Claude Code. No provider credentials."""
+
 import asyncio
 import json
 import time
@@ -46,8 +47,10 @@ def shown(frame):
         return [TextContent(type="text", text=json.dumps(frame, ensure_ascii=False))]
     last = (time.monotonic(), frame.pop("session"), [frame["width"], frame["height"]])
     controls = [*filter(None, [frame.pop("shortcuts", None)]), *(frame.pop("controls", None) or [])]
-    return [TextContent(type="text", text="\n".join([json.dumps(frame, ensure_ascii=False), *controls])),
-            ImageContent(type="image", data=image, mimeType="image/jpeg")]
+    return [
+        TextContent(type="text", text="\n".join([json.dumps(frame, ensure_ascii=False), *controls])),
+        ImageContent(type="image", data=image, mimeType="image/jpeg"),
+    ]
 
 
 @mcp.tool()
@@ -72,8 +75,7 @@ async def act(command: str) -> list[str]:
     prior, last = last, None
     if not prior or time.monotonic() - prior[0] > 30:
         raise ValueError("Observe again first")
-    if (not command or len(command) > 2048 or len(command.splitlines()) != 1
-            or command.partition(" ")[0] not in VERBS):
+    if not command or len(command) > 2048 or len(command.splitlines()) != 1 or command.partition(" ")[0] not in VERBS:
         raise ValueError("Unsupported action")
     try:
         return await request("starfall_act", session=prior[1], size=prior[2], lines=[command])
@@ -98,9 +100,13 @@ async def act_and_look(commands: str) -> list:
     if verbs[0] != "open" and (not prior or time.monotonic() - prior[0] > 60):
         raise ValueError("Observe again first")
     try:
-        done = await request("starfall_steps", session=prior and prior[1], size=prior and prior[2], lines=lines, **owned())
+        done = await request(
+            "starfall_steps", session=prior and prior[1], size=prior and prior[2], lines=lines, **owned()
+        )
     except TimeoutError:
-        raise ValueError("No reply from Starfall. The actions may still have run: observe before trying again") from None
+        raise ValueError(
+            "No reply from Starfall. The actions may still have run: observe before trying again"
+        ) from None
     return shown(done)
 
 

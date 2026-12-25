@@ -727,7 +727,12 @@ def chatgpt_plan_check(cfg: Config, find=None, status=None) -> tuple[str, str | 
         line = ("signed in with ChatGPT" if ok else "not signed in") + (
             "; selected" if chosen else "; use it with --provider chatgpt:"
         )
-        return line, None if ok or not chosen else f"The ChatGPT plan is selected but not signed in. {chatgpt_plan.SIGN_IN_HINT}"
+        return (
+            line,
+            None
+            if ok or not chosen
+            else f"The ChatGPT plan is selected but not signed in. {chatgpt_plan.SIGN_IN_HINT}",
+        )
     codex = (find or chatgpt.find_codex)(cfg)
     selected = True
     if not codex:

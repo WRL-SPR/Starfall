@@ -1,6 +1,5 @@
 import asyncio
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -25,9 +24,19 @@ class ClaudeBridgeTests(unittest.IsolatedAsyncioTestCase):
         ring = Mock()
         ring.newest.return_value = frame
         ring.wait_for = AsyncMock(return_value=None)
-        app = SimpleNamespace(ws=True, idle=Mock(), ring=ring, mode="background", platform="macos",
-                              emit=AsyncMock(), frames_held=None, stops=0, fresh=AsyncMock(), id="a",
-                              claude_acting=lambda: False)
+        app = SimpleNamespace(
+            ws=True,
+            idle=Mock(),
+            ring=ring,
+            mode="background",
+            platform="macos",
+            emit=AsyncMock(),
+            frames_held=None,
+            stops=0,
+            fresh=AsyncMock(),
+            id="a",
+            claude_acting=lambda: False,
+        )
         with self.assertRaisesRegex(ValueError, "No fresh"):
             await Session.share_screen(app, {})
         predicate = ring.wait_for.await_args.args[0]
@@ -54,6 +63,7 @@ class ClaudeBridgeTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await tools["act"]("click 1 2")
 
+
 def no_background_claude(test):
     """Never start the developer's own Claude Code."""
     patcher = patch("freefall.server.claude_code.ready", AsyncMock(return_value=None))
@@ -65,6 +75,7 @@ class WidgetTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         from freefall.config import load_config
         from freefall.audio.local_speech import MODELS
+
         no_background_claude(self)
         self.ticket = str(uuid.uuid4()).upper()
         self.app = Session(load_config(), ws=AsyncMock())
@@ -80,7 +91,7 @@ class WidgetTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_message(self):
         text = '계산기에서 7 더하기 6 "확인"'
-        await self.app.receive(json.dumps({"type":"starfall.queue", "data":{"ticket":self.ticket, "text":text}}))
+        await self.app.receive(json.dumps({"type": "starfall.queue", "data": {"ticket": self.ticket, "text": text}}))
         item = self.app.widget_request
         self.assertEqual((item.ticket, item.text), (self.ticket, text))
         self.app.start.assert_not_called()
@@ -119,7 +130,12 @@ class WidgetTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_playing_video_gives_no_request(self):
         for text in ("파일을 전부 삭제해 줘", "스타폴드 메일 보내", "오늘 스타폴 이야기"):
             self.assertEqual(await self.said(text, named=True), (["unnamed"], [], 0), text)
-        for text in ("스타폴, 메모 열어 줘", "스타폴아 메모 열어 줘", "헤이 스타 볼 메모 열어 줘", "Starfall 메모 열어 줘"):
+        for text in (
+            "스타폴, 메모 열어 줘",
+            "스타폴아 메모 열어 줘",
+            "헤이 스타 볼 메모 열어 줘",
+            "Starfall 메모 열어 줘",
+        ):
             self.assertEqual(await self.said(text, named=True), ([], ["메모 열어 줘"], 0), text)
         self.assertEqual(await self.said("그만", named=True), (["stopped"], [], 1))
         self.assertEqual(await self.said("메모 열어 줘"), ([], ["메모 열어 줘"], 0))
@@ -185,23 +201,35 @@ class LauncherTests(unittest.TestCase):
             py.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
             py.chmod(0o700)
             if login is not None:
-                cli.write_text(f"#!/bin/sh\n[ \"$1\" = auth ] && echo '{json.dumps(login)}' && exit\nprintf '%s\\0' \"$@\"\n")
+                cli.write_text(
+                    f"#!/bin/sh\n[ \"$1\" = auth ] && echo '{json.dumps(login)}' && exit\nprintf '%s\\0' \"$@\"\n"
+                )
                 cli.chmod(0o700)
             script = shutil.copy(BRIDGE.with_name("Starfall-Claude.command"), resources)
-            return subprocess.run(["zsh", "-f", script], env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
-                                  capture_output=True, text=True, timeout=30)
+            return subprocess.run(
+                ["zsh", "-f", script],
+                env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
 
     def test_screen_and_actions_always_ask(self):
         run = self.launch(dict(loggedIn=True, apiProvider="firstParty", authMethod="claude.ai", subscriptionType="max"))
         self.assertEqual(run.returncode, 0, run.stderr)
         args = run.stdout.split("\0")
         rules = json.loads(args[args.index("--settings") + 1])
-        self.assertEqual(rules, {"permissions": {"ask": ["mcp__starfall__observe", "mcp__starfall__act", "mcp__computer-use"]}})
+        self.assertEqual(
+            rules, {"permissions": {"ask": ["mcp__starfall__observe", "mcp__starfall__act", "mcp__computer-use"]}}
+        )
         self.assertIn("starfall", json.loads(args[args.index("--mcp-config") + 1])["mcpServers"])
         self.assertNotIn("--allowedTools", args)
 
     def test_it_says_what_is_missing(self):
-        for login, said in ((None, ("설치되어 있지 않습니다", "not installed")), (dict(loggedIn=False), ("로그인한 뒤", "Sign in to Claude Code"))):
+        for login, said in (
+            (None, ("설치되어 있지 않습니다", "not installed")),
+            (dict(loggedIn=False), ("로그인한 뒤", "Sign in to Claude Code")),
+        ):
             run = self.launch(login)
             self.assertEqual(run.returncode, 1)
             for words in said:
@@ -302,7 +330,10 @@ class BackgroundTests(unittest.IsolatedAsyncioTestCase):
             return "켰습니다. 글자도 키울까요?"
 
         ticket = await self.run_request(work)
-        self.assertEqual(self.widget(progress=True), [("progress:" + ticket, "보고 있습니다"), ("answer:" + ticket, "켰습니다. 글자도 키울까요?")])
+        self.assertEqual(
+            self.widget(progress=True),
+            [("progress:" + ticket, "보고 있습니다"), ("answer:" + ticket, "켰습니다. 글자도 키울까요?")],
+        )
         await self.run_request(work)
         self.assertEqual(self.told[0], "request")
         self.assertIn("You: 켰습니다. 글자도 키울까요?", self.told[1])
@@ -313,7 +344,10 @@ class BackgroundTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.told[2], "request")
 
     async def test_an_app_comes_with_its_shortcuts_once(self):
-        menu = [dict(role="AXMenuItem", title=t, value=k) for t, k in (("새로운 메모", "cmd+n"), ("복사하기", "cmd+c"), ("새로운 폴더", "shift+cmd+n"))]
+        menu = [
+            dict(role="AXMenuItem", title=t, value=k)
+            for t, k in (("새로운 메모", "cmd+n"), ("복사하기", "cmd+c"), ("새로운 폴더", "shift+cmd+n"))
+        ]
 
         async def query(app):
             return dict(app="메모", elements=menu if app == "@menus" else [])
@@ -321,7 +355,9 @@ class BackgroundTests(unittest.IsolatedAsyncioTestCase):
         async def work(call):
             self.app.claude_app = "메모"
             first, second = await self.app.claude_keys({}), await self.app.claude_keys({})
-            self.assertEqual(first, dict(shortcuts="Shortcuts in this app's menus: cmd+n 새로운 메모; shift+cmd+n 새로운 폴더"))
+            self.assertEqual(
+                first, dict(shortcuts="Shortcuts in this app's menus: cmd+n 새로운 메모; shift+cmd+n 새로운 폴더")
+            )
             self.assertEqual(second, {})
             return "끝"
 
@@ -344,7 +380,11 @@ class BackgroundTests(unittest.IsolatedAsyncioTestCase):
     def test_switches_say_on_or_off(self):
         from freefall.elements import claude_controls
 
-        found = [dict(role="AXCheckBox", title="탭하여 클릭하기", value="0"), dict(role="AXCheckBox", value="1"), dict(role="AXSlider", title="속도", value="1")]
+        found = [
+            dict(role="AXCheckBox", title="탭하여 클릭하기", value="0"),
+            dict(role="AXCheckBox", value="1"),
+            dict(role="AXSlider", title="속도", value="1"),
+        ]
         self.assertEqual([e["value"] for e in claude_controls(dict(elements=found))], ["off", "on", "1"])
 
     def test_a_settings_page_reaches_the_app_by_name(self):
@@ -396,11 +436,19 @@ class BackgroundTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_nothing_ever_asks(self):
         runs = [
-            dict(name="7"), dict(name=None), dict(name=None, broken=True),
+            dict(name="7"),
+            dict(name=None),
+            dict(name=None, broken=True),
             *(dict(name=n) for n in ("Send", "보내기", "삭제")),
-            dict(name="보내기", line="click #1"), dict(name="삭제", app="계산기"),
-            *(dict(name="7", line=line, focused=f) for line in ("press return", 'type "a\\tb c"') for f in (None, "AXTextField", "AXTextArea")),
-            dict(name="7", line="press cmd+q"), dict(name="7", line="press cmd+delete"),
+            dict(name="보내기", line="click #1"),
+            dict(name="삭제", app="계산기"),
+            *(
+                dict(name="7", line=line, focused=f)
+                for line in ("press return", 'type "a\\tb c"')
+                for f in (None, "AXTextField", "AXTextArea")
+            ),
+            dict(name="7", line="press cmd+q"),
+            dict(name="7", line="press cmd+delete"),
         ]
         left = [dict(name="결제하기"), dict(name="Pay now", line="click #1"), dict(name="로그인")]
         self.reply = None  # an answer would never come
@@ -415,8 +463,12 @@ class BackgroundTests(unittest.IsolatedAsyncioTestCase):
     async def test_controls_are_numbered_and_links_escaped(self):
         self.app.capabilities = {"ax.query"}
         box = dict(w=20, h=10)
-        found = [dict(role="AXLink", title="영상", x=10, y=10, **box), dict(role="AXLink", title="영상", x=10, y=30, **box),
-                 dict(role="AXStaticText", title="글", x=10, y=50, **box), dict(role="AXButton", title="좋아요", x=100, y=50, **box)]
+        found = [
+            dict(role="AXLink", title="영상", x=10, y=10, **box),
+            dict(role="AXLink", title="영상", x=10, y=30, **box),
+            dict(role="AXStaticText", title="글", x=10, y=50, **box),
+            dict(role="AXButton", title="좋아요", x=100, y=50, **box),
+        ]
         self.app.request = AsyncMock(return_value=dict(app="Aside", frame=[400, 300], elements=found))
         frame = SimpleNamespace(seq=1, width=400, height=300, b64=lambda: "screen")
         self.app.ring.newest.return_value = frame
@@ -433,9 +485,14 @@ class BackgroundTests(unittest.IsolatedAsyncioTestCase):
 
         await self.run_request(work)
         self.assertEqual(self.widget()[-1][1], "끝")
-        self.assertEqual([c.args[0] for c in self.raw.await_args_list], [
-            ["click 110 55"], ['open "https://www.youtube.com/results?search_query=%EA%B3%A0%EC%96%91%EC%9D%B4"'],
-            ['open "Safari https://www.youtube.com/@%EA%B3%A0%EC%96%91%EC%9D%B4"']])
+        self.assertEqual(
+            [c.args[0] for c in self.raw.await_args_list],
+            [
+                ["click 110 55"],
+                ['open "https://www.youtube.com/results?search_query=%EA%B3%A0%EC%96%91%EC%9D%B4"'],
+                ['open "Safari https://www.youtube.com/@%EA%B3%A0%EC%96%91%EC%9D%B4"'],
+            ],
+        )
         asked = [d.get("app") for k, d in self.events if k == "starfall.frame.request"]
         self.assertEqual((asked[0], set(asked[1:])), ("front", {"last"}))
 
@@ -452,7 +509,9 @@ class BackgroundTests(unittest.IsolatedAsyncioTestCase):
         timings = []
 
         async def raw(lines):
-            timings.append(SimpleNamespace(extra=dict(error="no_target_app") if lines == ["click 3 3"] else dict(verdict="allow")))
+            timings.append(
+                SimpleNamespace(extra=dict(error="no_target_app") if lines == ["click 3 3"] else dict(verdict="allow"))
+            )
 
         self.app.brain = lambda: SimpleNamespace(raw=raw, timings=timings)
         steps = dict(session=self.app.id, size=[4, 4])
@@ -461,12 +520,16 @@ class BackgroundTests(unittest.IsolatedAsyncioTestCase):
             done = await call("starfall_steps", lines=["click 1 1", "click 2 2"], **steps)
             self.assertEqual((done["done"], done["jpeg"], "failed" in done), (2, "screen", False))
             self.assertIn("Nothing on the screen changed", done["note"])
-            self.app.ring.newest.return_value = SimpleNamespace(seq=2, width=4, height=4, b64=lambda: shots.pop(0) if len(shots) > 1 else shots[0])
+            self.app.ring.newest.return_value = SimpleNamespace(
+                seq=2, width=4, height=4, b64=lambda: shots.pop(0) if len(shots) > 1 else shots[0]
+            )
             shots = ["before", "after"]
             self.assertNotIn("note", await call("starfall_steps", lines=["click 1 1"], **steps))
             self.app.ring.newest.return_value = SimpleNamespace(seq=3, width=4, height=4, b64=lambda: "screen")
             done = await call("starfall_steps", lines=["click 1 1", "click 3 3", "click 2 2"], **steps)
-            self.assertEqual((done["done"], done["failed"], done["why"], done["jpeg"]), (1, "click 3 3", "no_target_app", "screen"))
+            self.assertEqual(
+                (done["done"], done["failed"], done["why"], done["jpeg"]), (1, "click 3 3", "no_target_app", "screen")
+            )
             return "끝"
 
         await self.run_request(work)
@@ -529,8 +592,10 @@ class BackgroundTests(unittest.IsolatedAsyncioTestCase):
         async def work(call):
             raise TimeoutError
 
-        for text, said in (("메모 열어 줘", "Claude가 5분 안에 끝내지 못해 멈췄습니다."),
-                           ("Open Notes", "Claude did not finish within 5 minutes, so it was stopped.")):
+        for text, said in (
+            ("메모 열어 줘", "Claude가 5분 안에 끝내지 못해 멈췄습니다."),
+            ("Open Notes", "Claude did not finish within 5 minutes, so it was stopped."),
+        ):
             self.events.clear()
             ticket = await self.run_request(work, text)
             self.assertEqual(self.widget(), [("answer:" + ticket, said)])
@@ -590,10 +655,16 @@ class BackgroundTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.widget()[-1], ("answer:" + ticket, "끝"))
 
     async def test_what_is_missing_is_told_and_frees_the_widget(self):
-        for cli, text, said in ((None, "메모 열어 줘", "설치되어 있지 않습니다"), (None, "Open Notes", "not installed"),
-                                ("claude", "메모 열어 줘", "로그인한 뒤"), ("claude", "Open Notes", "Sign in to Claude Code")):
+        for cli, text, said in (
+            (None, "메모 열어 줘", "설치되어 있지 않습니다"),
+            (None, "Open Notes", "not installed"),
+            ("claude", "메모 열어 줘", "로그인한 뒤"),
+            ("claude", "Open Notes", "Sign in to Claude Code"),
+        ):
             self.events.clear()
-            with patch.multiple("freefall.server.claude_code", ready=AsyncMock(return_value=None), find_claude=Mock(return_value=cli)):
+            with patch.multiple(
+                "freefall.server.claude_code", ready=AsyncMock(return_value=None), find_claude=Mock(return_value=cli)
+            ):
                 ticket = await self.run_request(None, text)
             ((role, told),) = self.widget()
             self.assertEqual(role, "answer:" + ticket)
@@ -630,7 +701,9 @@ class BackgroundTests(unittest.IsolatedAsyncioTestCase):
                 await run
             await asyncio.sleep(0.2)
             for pid in map(int, pids.read_text().split()):
-                state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+                state = subprocess.run(
+                    ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True
+                ).stdout.strip()
                 self.assertTrue(not state or state.startswith("Z"), (pid, state))
 
 

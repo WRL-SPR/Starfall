@@ -245,7 +245,11 @@ class WireGate(SafetyGate):
 
     def ordered_verdict(self, cmd, v):
         v = super().ordered_verdict(cmd, v)
-        if v.action == "confirm" and never_asks(self.s) and v.reason.removeprefix("always asks: ").startswith(CANNOT_TELL):
+        if (
+            v.action == "confirm"
+            and never_asks(self.s)
+            and v.reason.removeprefix("always asks: ").startswith(CANNOT_TELL)
+        ):
             return Verdict("allow", v.reason, v.risk, v.decision_ms, v.backend)
         return v
 

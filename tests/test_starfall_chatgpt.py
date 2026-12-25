@@ -35,16 +35,16 @@ def session(provider="chatgpt:", capabilities=("ax.query", "ax.elements", "frame
 
 
 def test_codex_inside_the_chatgpt_app_is_looked_for_last():
-    dirs = chatgpt._candidate_dirs(Path("/Users/x"))
-    assert dirs[0] == "/Users/x/.local/bin"
-    assert dirs[-2:] == [f"{a}/{chatgpt.CHATGPT_APP_CODEX}" for a in ("/Applications", "/Users/x/Applications")]
+    dirs = chatgpt._candidate_dirs(Path("/home/x"))
+    assert dirs[0] == "/home/x/.local/bin"
+    assert dirs[-2:] == [f"{a}/{chatgpt.CHATGPT_APP_CODEX}" for a in ("/Applications", "/home/x/Applications")]
 
 
 @pytest.mark.parametrize(
     "reason, force, runs, said",
     [
         ("multiline text presses Return", True, True, None),  # forced only because the field was not read
-        ("target is button \"Delete\"", False, True, None),
+        ('target is button "Delete"', False, True, None),
         ('always asks: payment: button "Pay"', True, False, LEFT_TO_USER_SAID),
         ('always asks: payment: button "Pay"; sends again: x', True, False, LEFT_TO_USER_SAID),
         ("sends again: a message was already sent in turn 1 of this task", True, False, SENT_ONCE_SAID),
@@ -60,7 +60,9 @@ def test_chatgpt_requests_never_ask(reason, force, runs, said, request_text, lan
     ok = asyncio.run(gate.ask(SimpleNamespace(verb="type", raw="x"), Verdict("confirm", reason, force=force)))
     assert ok is runs
     s.request.assert_not_awaited()
-    assert [c.kwargs["text"] for c in s.emit.await_args_list if c.args[0] == "say"] == ([said[language]] if said else [])
+    assert [c.kwargs["text"] for c in s.emit.await_args_list if c.args[0] == "say"] == (
+        [said[language]] if said else []
+    )
 
 
 def test_other_requests_still_ask():
@@ -78,15 +80,23 @@ def test_unread_field_runs_but_payment_does_not():
     assert gate.ordered_verdict(cmd, Verdict("confirm", "always asks: payment: Pay", force=True)).action == "confirm"
 
 
-@pytest.mark.parametrize("name, asks", [
-    ("침착맨 @ChimChakMan 구독자 289만명", False), ("구독자 수 1천명", False),
-    ("구독", True), ("구독하기", True), ("유료 구독자 되기", True),
-])
+@pytest.mark.parametrize(
+    "name, asks",
+    [
+        ("침착맨 @ChimChakMan 구독자 289만명", False),
+        ("구독자 수 1천명", False),
+        ("구독", True),
+        ("구독하기", True),
+        ("유료 구독자 되기", True),
+    ],
+)
 def test_a_subscriber_count_is_not_a_payment(name, asks):
     from freefall.commands import parse_line
 
     gate = WireGate(session(), None)
-    v = asyncio.run(gate.assess(parse_line("click 10 10"), targets=[dict(role="AXLink", title=name)], under=f'link "{name}"'))
+    v = asyncio.run(
+        gate.assess(parse_line("click 10 10"), targets=[dict(role="AXLink", title=name)], under=f'link "{name}"')
+    )
     assert v.reason.startswith("always asks: payment") is asks
 
 
@@ -97,16 +107,29 @@ def test_named_browser_links():
 
 
 def test_switches_are_said_as_on_and_off():
-    t = parse_table(dict(table="e1", frame_seq=1, frame=[100, 100], elements=[
-        dict(n=1, role="AXSwitch", title="탭하여 클릭하기", value="0", x=1, y=1, w=9, h=9),
-        dict(n=2, role="AXTextField", title="크기", value="0", x=1, y=20, w=9, h=9)]))
+    t = parse_table(
+        dict(
+            table="e1",
+            frame_seq=1,
+            frame=[100, 100],
+            elements=[
+                dict(n=1, role="AXSwitch", title="탭하여 클릭하기", value="0", x=1, y=1, w=9, h=9),
+                dict(n=2, role="AXTextField", title="크기", value="0", x=1, y=20, w=9, h=9),
+            ],
+        )
+    )
     text = "\n".join(t.lines(onoff=True))
     assert "off" in text and '"0"' in text
 
 
 def test_prompt_tells_the_planner_to_look_first():
     text = system_prompt(platform="macos", app_client=True)
-    for part in ('open "System Settings > Trackpad"', 'open "Safari https://', "never reply with a list of tips", "선택됨"):
+    for part in (
+        'open "System Settings > Trackpad"',
+        'open "Safari https://',
+        "never reply with a list of tips",
+        "선택됨",
+    ):
         assert part.replace("never reply with a list of tips", "never reply with a list of") in text
 
 
