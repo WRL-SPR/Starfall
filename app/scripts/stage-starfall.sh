@@ -21,3 +21,6 @@ done
 # The upstream embedded runtime ships unchecked precompiled modules.
 runtime="$dest/Contents/Resources/brain/python"
 "$runtime/bin/python3" -m compileall -f -q --invalidation-mode checked-hash "$runtime/lib/python3.13/site-packages/freefall/"{app_status.py,instant.py,brain/loop.py,brain/prompt.py,server/session.py,server/dispatch.py}
+# Sign only staged bundles. The key must already exist in this user's keychain.
+identity=$(security find-certificate -c 'Starfall Local Development' -Z | awk '/SHA-1 hash:/ {print $NF;exit}')
+app/scripts/sign-starfall.sh "$dest" "$identity"
