@@ -25,6 +25,10 @@ public enum EventType {
     public static let answerInsert = "answer.insert"
     /// The user cleared, dismissed or paused drawings, or one moved (docs/draw.md).
     public static let drawEvent = "draw.event"
+    // Starfall's own: the Rust clients do not have these six.
+    public static let inputAudioDiscard = "input.audio.discard"
+    public static let widgetText = "starfall.queue"
+    public static let widgetAudio = "starfall.audio"
     // brain -> client
     public static let liveState = "live.state"
     public static let liveTranscript = "live.transcript"
@@ -41,6 +45,9 @@ public enum EventType {
     public static let taskUpdated = "task.updated"
     public static let clockReport = "clock.report"
     public static let error = "error"
+    public static let frameRequest = "starfall.frame.request"
+    public static let widgetUpdate = "starfall.widget"
+    public static let speechCaption = "speech.caption"
 }
 
 /// `{"type", "id", "session", "ts", "data"}`.

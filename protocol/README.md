@@ -13,6 +13,8 @@ validates against the schema; binary frames carry media with a 13-byte header
 - One `$defs` entry per payload, with `x-events` (the event names that use it),
   `x-direction` (`client-to-brain` or `brain-to-client`), `x-swift` (the
   Swift type) and `examples`.
+- `x-macos-events` in place of `x-events`: Starfall's own events. Only the
+  Python brain and the Mac app speak them, so the Rust tests do not see them.
 - `x-media`, `x-modes` (`dry-run` is the default), `x-capabilities`,
   `x-client-errors` and `x-observed-via`: the enumerations clients share.
 - `x-draw`: drawing on screen (shapes, ink, the answer card): the lines, options,

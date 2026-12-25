@@ -76,7 +76,8 @@
           "live.start", "live.stop", "ax.result", "ax.elements", "memory.set", "answer.insert", "draw.event", "routines.set",
           "session.created", "computer.label.updated", "computer.commands", "computer.safety.started",
           "computer.safety.finished", "confirm.request", "ink.draw", "say", "task.updated", "clock.report", "error",
-          "live.state", "live.transcript", "live.activity", "ax.query"
+          "live.state", "live.transcript", "live.activity", "ax.query",
+          "input.audio.discard", "starfall.queue", "starfall.audio", "starfall.frame.request", "starfall.widget", "speech.caption"
         ]},
         "id": {"type": "string", "minLength": 1, "maxLength": 128},
         "session": {"type": ["string", "null"], "maxLength": 128},
@@ -114,7 +115,13 @@
         {"if": {"properties": {"type": {"const": "live.state"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveState"}}}},
         {"if": {"properties": {"type": {"const": "live.transcript"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveTranscript"}}}},
         {"if": {"properties": {"type": {"const": "live.activity"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveActivity"}}}},
-        {"if": {"properties": {"type": {"const": "ax.query"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/AXQuery"}}}}
+        {"if": {"properties": {"type": {"const": "ax.query"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/AXQuery"}}}},
+        {"if": {"properties": {"type": {"const": "input.audio.discard"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/AudioDiscard"}}}},
+        {"if": {"properties": {"type": {"const": "starfall.queue"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/WidgetText"}}}},
+        {"if": {"properties": {"type": {"const": "starfall.audio"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/WidgetAudio"}}}},
+        {"if": {"properties": {"type": {"const": "starfall.frame.request"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/FrameRequest"}}}},
+        {"if": {"properties": {"type": {"const": "starfall.widget"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/WidgetUpdate"}}}},
+        {"if": {"properties": {"type": {"const": "speech.caption"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/SpeechCaption"}}}}
       ]
     },
     "BrainEnvelope": {
@@ -531,6 +538,47 @@
       "type": "object", "required": ["who", "active"], "additionalProperties": false,
       "properties": {"who": {"enum": ["user", "agent"]}, "active": {"type": "boolean"}, "interrupted": {"type": "boolean"}},
       "examples": [{"who": "agent", "active": false, "interrupted": true}]
+    },
+    "AudioDiscard": {
+      "x-macos-events": ["input.audio.discard"], "x-direction": "client-to-brain",
+      "description": "Forget the push to talk so far: it was a tap, or the user stopped.",
+      "type": "object", "additionalProperties": false, "properties": {},
+      "examples": [{}]
+    },
+    "WidgetText": {
+      "x-macos-events": ["starfall.queue"], "x-direction": "client-to-brain",
+      "description": "A typed widget request for Claude Code. ticket: the app's id for it, an upper-case UUID. model: haiku, sonnet or opus; empty means the plan's own.",
+      "type": "object", "required": ["ticket", "text"], "additionalProperties": false,
+      "properties": {"ticket": {"type": "string"}, "text": {"type": "string", "maxLength": 12000}, "model": {"type": "string"}},
+      "examples": [{"ticket": "ABCDEF01-2345-6789-ABCD-EF0123456789", "text": "open Notes", "model": ""}]
+    },
+    "WidgetAudio": {
+      "x-macos-events": ["starfall.audio"], "x-direction": "client-to-brain",
+      "description": "Like input.audio.end, for a widget request for Claude Code. named: count it only when it starts with Starfall's name. text: the app's own transcript, when it made one.",
+      "type": "object", "required": ["ticket"], "additionalProperties": false,
+      "properties": {"ticket": {"type": "string"}, "named": {"type": "boolean"}, "model": {"type": "string"}, "text": {"type": "string"}},
+      "examples": [{"ticket": "ABCDEF01-2345-6789-ABCD-EF0123456789", "named": false, "model": "opus", "text": "open Notes"}]
+    },
+    "FrameRequest": {
+      "x-macos-events": ["starfall.frame.request"], "x-direction": "brain-to-client",
+      "description": "Send a new frame now. app: of the app in front, or of the one last worked in; absent: of the whole display.",
+      "type": "object", "additionalProperties": false,
+      "properties": {"app": {"enum": ["front", "last"]}},
+      "examples": [{}, {"app": "front"}]
+    },
+    "WidgetUpdate": {
+      "x-macos-events": ["starfall.widget"], "x-direction": "brain-to-client",
+      "description": "News of a widget request. role is KIND:TICKET. progress: what it does next. answer: it ended, with this text. unheard: no words in the recording. unnamed: Starfall's name was missing. stopped: the user said stop.",
+      "type": "object", "required": ["role", "text", "final"], "additionalProperties": false,
+      "properties": {"role": {"type": "string", "pattern": "^(progress|answer|unheard|unnamed|stopped):"}, "text": {"type": "string"}, "final": {"type": "boolean"}},
+      "examples": [{"role": "answer:ABCDEF01-2345-6789-ABCD-EF0123456789", "text": "Notes is open.", "final": true}]
+    },
+    "SpeechCaption": {
+      "x-macos-events": ["speech.caption"], "x-direction": "brain-to-client",
+      "description": "The words heard so far, while the user speaks; final: the whole transcript.",
+      "type": "object", "required": ["role", "text", "final"], "additionalProperties": false,
+      "properties": {"role": {"enum": ["user"]}, "text": {"type": "string"}, "final": {"type": "boolean"}},
+      "examples": [{"role": "user", "text": "open No", "final": false}]
     },
     "AXQuery": {
       "x-events": ["ax.query"], "x-direction": "brain-to-client", "x-swift": "AXQuery",

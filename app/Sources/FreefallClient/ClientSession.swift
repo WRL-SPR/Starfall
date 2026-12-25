@@ -657,7 +657,7 @@ public final class ClientSession {
         talk.end()
         _ = talk.take()
         config.liveSpeech?.cancel()
-        send("input.audio.discard", [String: String]())
+        send(EventType.inputAudioDiscard, [String: String]())
         restCapture()
     }
 
@@ -675,7 +675,7 @@ public final class ClientSession {
     /// `model`: the Claude model the user picked, "" for the plan's own.
     public func queueClaude(_ text: String, ticket: String, model: String = "") {
         resumeInput()
-        send("starfall.queue", ["text": text, "ticket": ticket, "model": model])
+        send(EventType.widgetText, ["text": text, "ticket": ticket, "model": model])
     }
 
     /// `named`: take the request only when it starts with Starfall's name.
@@ -687,7 +687,7 @@ public final class ClientSession {
             if let text { self?.events.heard(text) }
             if let claudeTicket {
                 struct Turn: Encodable { var ticket: String; var named: Bool; var model: String; var text: String? }
-                self?.send("starfall.audio", Turn(ticket: claudeTicket, named: named, model: model, text: text))
+                self?.send(EventType.widgetAudio, Turn(ticket: claudeTicket, named: named, model: model, text: text))
                 return
             }
             struct End: Encodable { var pointer: ClientState.Point; var named: Bool?; var text: String? }
@@ -1138,7 +1138,7 @@ public final class ClientSession {
                 seenCmds.reset()  // a new session numbers its commands from 1 again
                 events.connected(c)
             }
-        case "starfall.frame.request":
+        case EventType.frameRequest:
             guard !stopped, !takeoverPending, config.mode == .background else { return }
             struct Request: Decodable { var app: String? }
             let app = try? env.payload(Request.self).app
@@ -1217,9 +1217,9 @@ public final class ClientSession {
                 if let e = l.error { overlay?.model.showError(e) }
                 events.liveState(l)
             }
-        case "starfall.widget":
+        case EventType.widgetUpdate:
             if !stopped, let t = try? env.payload(LiveTranscript.self) { events.liveTranscript(t) }
-        case "speech.caption":
+        case EventType.speechCaption:
             if let t = try? env.payload(LiveTranscript.self) { events.liveTranscript(t) }
         case EventType.liveTranscript:
             if let t = try? env.payload(LiveTranscript.self) {
@@ -1282,16 +1282,10 @@ public final class ClientSession {
         return min(asked, cap)
     }
 
-    /// A confirmation with no command of its own comes from Claude Code's
-    /// widget request (brain: WireGate.ask). The user is not watching
-    /// a running task then, so it waits as long as the brain does: the few
-    /// seconds from Settings would decline it before it is read.
     func confirm(_ r: ConfirmRequest) {
         if let o = overlay {
-            let asks = r.cmd_id == nil
             o.model.requestConfirm(id: r.confirm_id, summary: r.summary,
-                                   countdown: Self.confirmWait(requested: r.countdown_s, limit: asks ? 60 : confirmCountdown),
-                                   asks: asks)
+                                   countdown: Self.confirmWait(requested: r.countdown_s, limit: confirmCountdown))
         } else {
             let ok = config.autoConfirm ?? false
             events.log("confirmation \(ok ? "approved" : "denied") by --confirm policy")

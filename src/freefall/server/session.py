@@ -264,8 +264,6 @@ def failure_note(result, message: str) -> str:
 LIVE_TOOL_STOP_WAIT_S = 2.0
 # Starfall widget requests handled by Claude Code (app/Resources/starfall_mcp.py).
 WIDGET_REQUEST_S = 300  # a request's whole life, the same as the app's own timeout
-WIDGET_WAIT_S = 25  # one widget_wait call; under the bridge's own 40 s limit
-WIDGET_HANDOFF_S = 3  # for a waiting terminal to read its request before a new one opens
 URL_SAFE = "%/?#[]@!$&'()*+,;=:-._~"
 CLAUDE_SETTLED_S = 3  # at most, for a page that is still loading
 # Sent with the new screen when nothing on it differs from the one before.
@@ -276,7 +274,6 @@ UNCHANGED = (
 CLAUDE_SETTLE_S = 0.25  # for an app to draw what an action changed, before the next picture
 APP_TURNS = 20  # a planner task that sees the app it works in
 CLAUDE_OPEN_S = 0.8  # for an app that was just opened to show its window
-WIDGET_RETURN_S = 10  # for a terminal that has just answered to come back for the next request
 
 # Longest push to talk transcribed (24 kHz PCM16 in the buffer); also DeepSeek's cap.
 MAX_TALK_S = 120
@@ -307,16 +304,12 @@ class ClaudeTalk:
 
 
 class WidgetRequest:
-    """One request from the Starfall widget, handled by one Claude Code terminal."""
+    """One request from the Starfall widget, handled by one Claude Code."""
 
     def __init__(self, ticket, text):
         self.ticket = ticket
         self.text = text
         self.expires = time.monotonic() + WIDGET_REQUEST_S
-        self.offered = None  # the waiting terminal it was handed to, until that one reads it
-        self.missed = set()  # terminals that did not read it in time and lost it
-        self.owner = None  # the terminal that read it; no other may act on it
-        self.read = asyncio.Event()
         self.headless = False  # run by claude_code.py, without a window
         self.acted = False  # Claude Code has run something for it
         self.shortcuts = set()  # the apps whose shortcuts it has been given
@@ -380,10 +373,6 @@ class Session:
         self.fresh_after = None
         self.capture = None
         self.widget_request = None
-        self.widget_waiters = {}  # Claude Code terminals waiting for a request: id -> Future
-        self.widget_last = None  # the terminal that read the last request
-        self.widget_back = 0.0  # until then widget_last is expected to wait again
-        self.widget_handoff = None
         self.claude_left = ""  # why its last step was not carried out: a payment or password, or a second send
         self.claude_stepping = False  # the lines being run now are its own (dispatch.never_asks)
         self.claude_view = None  # the numbered controls it last got
@@ -853,31 +842,24 @@ class Session:
             raise ValueError("background session is not ready")
         self.widget_request = item = WidgetRequest(ticket, text)
         item.model = model if model in claude_code.MODELS else None
-        back = self.widget_back - time.monotonic()
-        if self.offer_widget(item):
-            self.widget_handoff = asyncio.create_task(self.hand_off_widget(item, WIDGET_HANDOFF_S))
-        elif self.widget_last and back > 0:
-            # It has just answered and is between two waits: hold the request
-            # for it (wait_widget) instead of opening a second terminal.
-            item.offered = self.widget_last
-            self.widget_handoff = asyncio.create_task(self.hand_off_widget(item, back))
-        else:
-            self.start_widget(item)
-
-    def start_widget(self, item):
         if self.widget_run and not self.widget_run.done():
             self.widget_run.cancel()
         self.widget_run = asyncio.create_task(self.run_widget(item))
 
     async def run_widget(self, item):
-        """Carry out `item` with Claude Code in the background, or have the app
-        open a terminal when it is not installed or not signed in with a plan
-        (the terminal says what to do)."""
+        """Carry out `item` with Claude Code in the background, or say what is
+        missing when it is not installed or not signed in with a plan."""
         cli = await claude_code.ready()
         if self.widget_request is not item:
             return
         if cli is None:
-            await self.emit("starfall.widget", role="ready:" + item.ticket, text="", final=True)
+            if claude_code.find_claude() is None:
+                text = in_language_of(item.text, "Claude Code가 설치되어 있지 않습니다. 설치하고 로그인한 뒤 다시 요청해 주세요.",
+                                      "Claude Code is not installed. Install it, sign in, then ask again.")
+            else:
+                text = in_language_of(item.text, "Claude Code에 Claude Pro, Max 또는 Ultra로 로그인한 뒤 다시 요청해 주세요.",
+                                      "Sign in to Claude Code with Claude Pro, Max or Ultra, then ask again.")
+            await self.end_widget(item, text)
             return
         item.headless = True
         began = time.monotonic()
@@ -886,8 +868,7 @@ class Session:
         try:
             left = item.expires - time.monotonic()
             async with self.claude.running(cli, item.model) as run:
-                item.run, item.owner = run.id, run.listener
-                item.read.set()
+                item.run = run.id
 
                 async def say(note):
                     # A note to itself in English is not for a user who asked in Korean.
@@ -906,6 +887,9 @@ class Session:
                 text = in_language_of(item.text, f"Claude가 {minutes}분 안에 끝내지 못해 멈췄습니다.", f"Claude did not finish within {minutes} minutes, so it was stopped.")
             else:
                 text = in_language_of(item.text, "Claude Code가 요청을 마치지 못했습니다. ", "Claude Code did not finish the request. ") + redact(str(exc))[:300]
+        await self.end_widget(item, text)
+
+    async def end_widget(self, item, text):
         if self.widget_request is not item:
             return
         self.widget_request = None
@@ -1117,64 +1101,6 @@ class Session:
         """Whether a background Claude Code request is running."""
         return self.widget_request is not None and self.widget_request.headless
 
-    def offer_widget(self, item):
-        """Hand `item` to a waiting terminal that has not missed it already."""
-        waiting = [k for k, f in self.widget_waiters.items() if not f.done() and k not in item.missed]
-        if not waiting:
-            return False
-        # Prefer the terminal the user has been working in.
-        item.offered = self.widget_last if self.widget_last in waiting else waiting[-1]
-        self.widget_waiters.pop(item.offered).set_result(item.ticket)
-        return True
-
-    async def hand_off_widget(self, item, wait):
-        """Reuse a terminal `item` was offered to, or have the app open a new
-        one: an offered terminal may have closed while it waited."""
-        while True:
-            with suppress(TimeoutError):
-                async with asyncio.timeout(wait):
-                    await item.read.wait()
-            if self.widget_request is not item:
-                return  # stopped, or already answered
-            if item.read.is_set():
-                await self.emit("starfall.widget", role="reused:" + item.ticket, text="", final=True)
-                return
-            item.missed.add(item.offered)
-            item.offered = None
-            if not self.offer_widget(item):
-                break
-            wait = WIDGET_HANDOFF_S
-        self.start_widget(item)
-
-    async def wait_widget(self, listener):
-        """Hold a Claude Code terminal's call until a request is offered to it."""
-        if not isinstance(listener, str) or not 0 < len(listener) <= 64:
-            raise ValueError("invalid listener")
-        item = self.widget_request
-        if item and item.read.is_set() and item.owner == listener:
-            # It moved on without an answer. Say so now: the app would show
-            # Thinking and refuse new requests until this one expired.
-            self.widget_request = None
-            text = in_language_of(item.text, "Claude가 답변을 보내지 않고 요청을 마쳤습니다. 터미널을 확인해 주세요.",
-                                  "Claude ended the request without an answer. Check Terminal.")
-            await self.emit("starfall.widget", role="answer:" + item.ticket, text=text, final=True)
-        elif item and not item.read.is_set() and item.offered == listener:
-            return dict(ticket=item.ticket)  # held for it while it was between two waits
-        old = self.widget_waiters.pop(listener, None)
-        if old and not old.done():
-            old.set_result(None)
-        waiter = self.widget_waiters[listener] = asyncio.get_running_loop().create_future()
-        try:
-            async with asyncio.timeout(WIDGET_WAIT_S):
-                return dict(ticket=await waiter)
-        except TimeoutError:
-            if listener == self.widget_last:
-                self.widget_back = time.monotonic() + WIDGET_HANDOFF_S  # it asks again at once
-            return dict(ticket=None)
-        finally:
-            if self.widget_waiters.get(listener) is waiter:
-                del self.widget_waiters[listener]
-
     async def widget_voice(self, ticket, pcm, early, named=False, model=None, transcript=None):
         """Speech for a Claude Code request. The app listens on after each:
         a noise without words is no error, and with `named` (another app is
@@ -1201,7 +1127,8 @@ class Session:
                 return
             text = called or text
             await self.queue_widget(ticket, text, model)
-        except Exception:
+        except Exception as exc:
+            log(f"claude voice: {type(exc).__name__}: {redact(str(exc))[:300]}")
             await self.emit("error", code="audio", message="Check local speech and background mode")
 
     async def receive(self, msg):
@@ -2227,9 +2154,6 @@ class Session:
 
     async def stop(self, notify=True):
         self.widget_request = None
-        if self.widget_handoff:
-            self.widget_handoff.cancel()
-            self.widget_handoff = None
         self.stops += 1
         self.stopping = True
         try:
@@ -2283,45 +2207,17 @@ class Session:
                 with suppress(asyncio.CancelledError):
                     await self.warming
             await self.stop(False)
-            for waiter in self.widget_waiters.values():
-                if not waiter.done():
-                    waiter.set_result(None)
 
     def widget_item(self, args):
         """The live widget request these arguments name, or an error."""
         item = self.widget_request
-        if not item or args.get("widget_id") not in (item.ticket, item.run or item.ticket) or time.monotonic() >= item.expires:
+        if not item or item.run is None or args.get("widget_id") != item.run or time.monotonic() >= item.expires:
             raise ValueError("Stopped or expired Starfall request")
-        listener = args.get("listener")
-        if listener in item.missed or (item.offered or listener) != listener:
-            raise ValueError("Another Claude Code terminal has this Starfall request")
-        if item.read.is_set() and item.owner != listener:
-            raise ValueError("Another Claude Code terminal has this Starfall request")
         return item
 
     async def call(self, op, **args):
-        if op == "widget_wait":
-            return await self.wait_widget(args.get("listener"))
-        if op == "widget_active":  # app/Resources/starfall_check.py
-            item, listener = self.widget_request, args.get("listener")
-            live = item is not None and item.read.is_set() and time.monotonic() < item.expires
-            return dict(active=live and listener is not None and item.owner == listener)
-        if op in {"widget_input", "widget_answer"} or "widget_id" in args:
-            item = self.widget_item(args)
-            if op == "widget_input":
-                item.owner = self.widget_last = args.get("listener")
-                item.read.set()
-                return item.text
-            if not item.read.is_set():
-                raise ValueError("Read the Starfall request first")
-            if op == "widget_answer":
-                answer = args.get("answer")
-                if not isinstance(answer, str) or not answer.strip() or len(answer) > 8000:
-                    raise ValueError("Invalid answer")
-                self.widget_request = None
-                self.widget_back = time.monotonic() + WIDGET_RETURN_S
-                await self.emit("starfall.widget", role="answer:" + item.ticket, text=answer, final=True)
-                return "Delivered"
+        if "widget_id" in args:
+            self.widget_item(args)
         if op == "starfall_status":
             return dict(mode=self.mode, connected=self.ws is not None, busy=self.turn_busy(), session=self.id)
         if op == "starfall_observe":

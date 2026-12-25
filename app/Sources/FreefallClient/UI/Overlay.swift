@@ -154,12 +154,9 @@ struct OverlayRootView: View {
     func local(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - origin.x, y: p.y - origin.y) }
 
     static let pillBox = CGSize(width: 600, height: 60)
-    static let askHeight: CGFloat = 220
 
-    /// Where the confirmation goes: a question from Claude Code in the upper
-    /// middle of the main screen, the pill below the companion, both on screen.
-    static func pillCenter(asks: Bool, companion: CGPoint, size: CGSize) -> CGPoint {
-        if asks { return CGPoint(x: size.width / 2, y: size.height * 0.3) }
+    /// Where the confirmation goes: below the companion, on screen.
+    static func pillCenter(companion: CGPoint, size: CGSize) -> CGPoint {
         let x = min(max(companion.x, pillBox.width / 2), max(size.width - pillBox.width / 2, pillBox.width / 2))
         // 40 pt at the top: the menu bar, also where the screen has a notch.
         let y = min(max(companion.y + Theme.Buddy.pillGap + 15, 40 + pillBox.height / 2), size.height - pillBox.height / 2)
@@ -201,13 +198,13 @@ struct OverlayRootView: View {
                 // Pill: centred on the body centre, its centre 22 pt + half height below it.
             }
             // Also with the companion hidden: an unseen question is a "no".
-            if let c = model.confirm, c.asks ? origin == .zero : onThisScreen {
+            if model.confirm != nil, onThisScreen {
                 PillContent(model: model, time: pose.time)
                     .background(GeometryReader { g in
                         Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
                     })
-                    .frame(width: Self.pillBox.width, height: c.asks ? Self.askHeight : Self.pillBox.height)
-                    .position(Self.pillCenter(asks: c.asks, companion: center, size: size))
+                    .frame(width: Self.pillBox.width, height: Self.pillBox.height)
+                    .position(Self.pillCenter(companion: center, size: size))
             }
         }
         .coordinateSpace(name: "overlay")
@@ -297,11 +294,7 @@ struct PillContent: View {
     let time: Double
     var body: some View {
         Group {
-            if let c = model.confirm, c.asks {
-                AskPanel(summary: c.summary, remaining: c.remaining(at: time),
-                         onApprove: { model.answerConfirm(true, source: $0) }, onCancel: { model.answerConfirm(false) })
-                    .onHover { model.hoverConfirm($0) }
-            } else if let c = model.confirm {
+            if let c = model.confirm {
                 ConfirmPill(summary: c.summary, remaining: c.remaining(at: time), total: c.total, hovering: c.hoverStart != nil,
                             onApprove: { model.answerConfirm(true, source: $0) }, onCancel: { model.answerConfirm(false) })
                     .onHover { model.hoverConfirm($0) }
