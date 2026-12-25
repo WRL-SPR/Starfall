@@ -17,14 +17,14 @@ cp app/Resources/Starfall.icns "$dest/Contents/Resources/AppIcon.icns"
 for lang in en ko; do
     ditto "app/Resources/$lang.lproj" "$dest/Contents/Resources/$lang.lproj"
 done
-cp app/Resources/{Starfall-Claude.command,starfall_mcp.py} "$dest/Contents/Resources/"
+cp app/Resources/{Starfall-Claude.command,starfall_mcp.py,starfall_check.py} "$dest/Contents/Resources/"
 cp LICENSE "$dest/Contents/Resources/Freefall-LICENSE.txt"
-for f in app_status.py calculator.py instant.py brain/loop.py brain/prompt.py server/session.py server/dispatch.py; do
+for f in app_status.py calculator.py instant.py brain/loop.py brain/prompt.py server/__init__.py server/session.py server/claude_code.py server/dispatch.py; do
  cp "src/freefall/$f" "$dest/Contents/Resources/brain/python/lib/python3.13/site-packages/freefall/$f"
 done
 # The upstream embedded runtime ships unchecked precompiled modules.
 runtime="$dest/Contents/Resources/brain/python"
-"$runtime/bin/python3" -m compileall -f -q --invalidation-mode checked-hash "$runtime/lib/python3.13/site-packages/freefall/"{app_status.py,calculator.py,instant.py,brain/loop.py,brain/prompt.py,server/session.py,server/dispatch.py}
+"$runtime/bin/python3" -m compileall -f -q --invalidation-mode checked-hash "$runtime/lib/python3.13/site-packages/freefall/"{app_status.py,calculator.py,instant.py,brain/loop.py,brain/prompt.py,server/__init__.py,server/session.py,server/claude_code.py,server/dispatch.py}
 # Sign only staged bundles. The key must already exist in this user's keychain.
 identity=$(security find-certificate -c 'Starfall Local Development' -Z | awk '/SHA-1 hash:/ {print $NF;exit}')
 app/scripts/sign-starfall.sh "$dest" "$identity"

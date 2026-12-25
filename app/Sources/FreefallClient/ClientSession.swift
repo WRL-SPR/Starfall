@@ -1174,10 +1174,16 @@ public final class ClientSession {
         return min(asked, cap)
     }
 
+    /// A confirmation with no command of its own comes from Claude Code's
+    /// widget request (brain: Session.approve_widget). The user is not watching
+    /// a running task then, so it waits as long as the brain does: the few
+    /// seconds from Settings would decline it before it is read.
     func confirm(_ r: ConfirmRequest) {
         if let o = overlay {
+            let asks = r.cmd_id == nil
             o.model.requestConfirm(id: r.confirm_id, summary: r.summary,
-                                   countdown: Self.confirmWait(requested: r.countdown_s, limit: confirmCountdown))
+                                   countdown: Self.confirmWait(requested: r.countdown_s, limit: asks ? 60 : confirmCountdown),
+                                   asks: asks)
         } else {
             let ok = config.autoConfirm ?? false
             events.log("confirmation \(ok ? "approved" : "denied") by --confirm policy")

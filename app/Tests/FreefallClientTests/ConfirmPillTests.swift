@@ -85,6 +85,31 @@ import FreefallCore
         #expect(pill.contains(".keyboardShortcut(.cancelAction)"))
     }
 
+    // MARK: Claude Code's question
+
+    @Test func claudesQuestionWaitsAsLongAsTheBrain() throws {
+        var cfg = SessionConfig()
+        cfg.confirmCountdown = 3  // Settings' default
+        let overlay = OverlayController()
+        let s = ClientSession(config: cfg, overlay: overlay)
+        s.confirm(ConfirmRequest(confirmID: "k", cmdID: nil, summary: "Claude", countdown: 60))
+        #expect(overlay.model.confirm?.total == 60 && overlay.model.confirm?.asks == true)
+        s.confirm(ConfirmRequest(confirmID: "k", cmdID: "c", summary: "click", countdown: 60))
+        #expect(overlay.model.confirm?.total == 3 && overlay.model.confirm?.asks == false)
+    }
+
+    @Test func theQuestionIsAlwaysOnScreen() {
+        let size = CGSize(width: 1440, height: 900), box = OverlayRootView.pillBox
+        for at in [CGPoint.zero, CGPoint(x: 1440, y: 900), CGPoint(x: 700, y: 400)] {
+            for asks in [true, false] {
+                let c = OverlayRootView.pillCenter(asks: asks, companion: at, size: size)
+                let h = asks ? OverlayRootView.askHeight : box.height
+                let r = CGRect(x: c.x - box.width / 2, y: c.y - h / 2, width: box.width, height: h)
+                #expect(CGRect(origin: .zero, size: size).contains(r), "\(at) \(asks)")
+            }
+        }
+    }
+
     // MARK: Freefall's own input
 
     @Test func theExecutorMarksTheTimeItActs() {

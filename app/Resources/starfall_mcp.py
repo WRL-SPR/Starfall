@@ -15,14 +15,19 @@ last = None
 # terminal then stays and takes later requests, each with its own ticket, so a
 # late answer or action for an earlier one is refused by the app.
 first_ticket = os.environ.get("STARFALL_WIDGET_ID")
+# Set when Starfall itself runs Claude Code without a window for one request
+# (server/claude_code.py): Claude's last words are the answer, so there is no
+# widget_next or widget_answer, and Starfall asks the user before each call.
+headless = first_ticket if os.environ.get("STARFALL_HEADLESS") else None
 widget = bool(first_ticket)
-listener = uuid.uuid4().hex
+listener = os.environ.get("STARFALL_LISTENER") or uuid.uuid4().hex  # the launcher shares it with starfall_check.py
 NEXT_WAIT_S = 8 * 3600  # an unused terminal stops waiting after this
 RETRY_S = 2
+ACT_S = 120  # Starfall may first wait for the user's answer, up to 60 s, and twice for a risky action
 
 
 async def request(op, **data):
-    async with asyncio.timeout(40):
+    async with asyncio.timeout(ACT_S if op in ("starfall_act", "starfall_observe") else 40):
         reader, writer = await asyncio.open_unix_connection(socket_path(8765), limit=16 << 20)
         try:
             writer.write(json.dumps(dict(op=op, **data)).encode() + b"\n")
@@ -38,7 +43,7 @@ async def request(op, **data):
 
 def owned(ticket):
     """The fields that tie a call to one widget request; none in a session opened by hand."""
-    return dict(widget_id=ticket, listener=listener) if widget else {}
+    return dict(widget_id=headless or ticket, listener=listener) if widget else {}
 
 
 @mcp.tool()
@@ -62,15 +67,18 @@ async def observe(ticket: str = ""):
 
 @mcp.tool()
 async def act(command: str, ticket: str = "") -> list[str]:
-    """One background action after observe. JPEG pixels: click X Y, double X Y, scroll X Y DX DY, press cmd+l, type "text". Verify with observe. ticket: the same as for observe."""
+    """One background action after observe. JPEG pixels: click X Y, double X Y, scroll X Y DX DY, press cmd+l, type "text", open "App name". Verify with observe. ticket: the same as for observe."""
     global last
     prior, last = last, None
     if not prior or prior[3] != ticket or time.monotonic() - prior[0] > 30:
         raise ValueError("Observe again first")
     if (not command or len(command) > 2048 or len(command.splitlines()) != 1
-            or command.partition(" ")[0] not in {"click", "double", "scroll", "press", "type"}):
+            or command.partition(" ")[0] not in {"click", "double", "scroll", "press", "type", "open"}):
         raise ValueError("Unsupported action")
-    return await request("starfall_act", session=prior[1], size=prior[2], lines=[command], **owned(ticket))
+    try:
+        return await request("starfall_act", session=prior[1], size=prior[2], lines=[command], **owned(ticket))
+    except TimeoutError:
+        raise ValueError("No reply from Starfall. The action may still have run: observe before trying again") from None
 
 
 async def next_request(progress):
@@ -83,11 +91,16 @@ async def next_request(progress):
             try:
                 return ticket, await request("widget_input", **owned(ticket))
             except ValueError:
-                pass  # stopped, expired or given to another terminal: wait for the next
+                ticket = None  # stopped, expired or given to another terminal: wait for the next
+            except OSError:
+                pass  # not reached: this request may still be waiting for us
         if time.monotonic() >= end:
             return None
         # Each round, so Claude Code does not take the quiet wait for a stalled tool.
         await progress()
+        if ticket:
+            await asyncio.sleep(RETRY_S)
+            continue
         try:
             ticket = (await request("widget_wait", listener=listener))["ticket"]
         except (ValueError, OSError):  # Starfall is closed or reconnecting
@@ -95,7 +108,7 @@ async def next_request(progress):
             await asyncio.sleep(RETRY_S)
 
 
-if widget:
+if widget and not headless:
     @mcp.tool()
     async def widget_next(ctx: Context) -> str:
         """Wait for the next user request from the Starfall widget; may block for hours. Returns its ticket and text. No screen access."""
