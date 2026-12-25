@@ -627,7 +627,7 @@ async def _run_all(args) -> dict:
     codex_settings = None
     if args.planner == "codex-stub":
         exe, codex_settings = make_codex_stub(scratch / "codex-stub")
-        overrides.update(provider="chatgpt:", codex_bin=str(exe), data_dir=str(scratch / "codex-stub" / "data"))
+        overrides.update(provider="codex:", codex_bin=str(exe), data_dir=str(scratch / "codex-stub" / "data"))
     cfg = load_config(None, overrides)
     cfg.log_sessions = True
     hub = Hub(cfg)
@@ -802,7 +802,7 @@ def main() -> int:
         "--planner",
         choices=["fake", "codex-stub"],
         default="fake",
-        help="fake: fake:scripted with --ttft-ms; codex-stub: the chatgpt: provider on tests/codex_stub.py, "
+        help="fake: fake:scripted with --ttft-ms; codex-stub: the codex: provider on tests/codex_stub.py, "
         "a fresh app-server every run that takes --codex-start-ms to start",
     )
     ap.add_argument("--codex-start-ms", type=float, default=1500, help="injected app-server start-up (codex-stub)")

@@ -19,7 +19,7 @@ import asyncio
 import time
 import unicodedata
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from .commands import element_name, element_role, quote
@@ -107,11 +107,12 @@ class ElementTable:
     def fits(self, width: int, height: int) -> bool:
         return (self.width, self.height) == (width, height)
 
-    def lines(self, space: str = "pixels", limit: int = MAX_ELEMENTS) -> list[str]:
+    def lines(self, space: str = "pixels", limit: int = MAX_ELEMENTS, onoff: bool = False) -> list[str]:
         """Compact prompt lines: `#2 button "Search" @734,144`.
 
         The point is the element's centre in the coordinate space the model
         writes (pixels or the 0-1000 grid), so it can match ids to the image.
+        onoff: say a switch's value as on or off instead of 1 or 0.
         """
         out = []
         for n, el in list(self.elements.items())[:limit]:
@@ -123,6 +124,8 @@ class ElementTable:
             if name:
                 line += " " + quote(name[:PROMPT_VALUE_CHARS])
             value = el.get("value")
+            if onoff and el.get("role") in CLAUDE_SWITCHES:  # said in words: whether a setting is on
+                value = CLAUDE_ONOFF.get(str(value).lower(), value)
             if value and value != name:
                 line += " = " + quote(value[:PROMPT_VALUE_CHARS])
             if el.get("enabled") is False:
@@ -259,3 +262,63 @@ class ElementStore:
             except TimeoutError:
                 break
         return self.for_frame(width, height)
+
+
+class ControlsUnderClick:
+    """One table read for one click, in the place of an ElementStore."""
+
+    received = 1
+
+    def __init__(self, table: ElementTable) -> None:
+        self.table = table
+
+    async def wait_for(self, seq: int, width: int, height: int, timeout: float = 0.3) -> ElementTable | None:
+        t = self.table
+        return replace(t, frame_seq=seq) if t.fits(width, height) else None
+
+
+# What Claude Code can press or type into; other text is on the picture.
+CLAUDE_SKIPS = {"AXStaticText", "AXImage", "AXCell", "AXRow", "AXGroup"}
+CLAUDE_CONTROLS = 80
+CLAUDE_SWITCHES = {"AXCheckBox", "AXSwitch", "AXRadioButton", "AXToggle"}
+CLAUDE_ONOFF = {"0": "off", "1": "on", "false": "off", "true": "on"}
+CLAUDE_FIELDS = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXSecureTextField"}  # also without a name
+
+
+# Every Mac app has these; Claude knows them.
+CLAUDE_KNOWN_KEYS = {"cmd+" + k for k in "acvxzqwhm,"} | {"shift+cmd+z", "option+cmd+h", "option+cmd+w", "option+cmd+m"}
+CLAUDE_SHORTCUTS = 45
+
+
+def claude_shortcuts(reply: dict) -> str:
+    """The shortcuts in an app's menus as one line for Claude, or ""."""
+    keys = {}
+    for e in reply.get("elements") or []:
+        if isinstance(e, dict) and isinstance(k := e.get("value"), str) and isinstance(t := e.get("title"), str):
+            if k not in CLAUDE_KNOWN_KEYS and t.strip():
+                keys.setdefault(k, " ".join(t.split())[:40])
+    found = "; ".join(f"{k} {t}" for k, t in list(keys.items())[:CLAUDE_SHORTCUTS])
+    return f"Shortcuts in this app's menus: {found}" if found else ""
+
+
+def claude_controls(reply: dict) -> list[dict]:
+    """The named controls of an `ax.query` reply, numbered in its order, each
+    name once per place: a video's picture and title are the same link."""
+    out, last = [], None
+    for e in reply.get("elements") or []:
+        if (
+            not isinstance(e, dict)
+            or e.get("role") in CLAUDE_SKIPS
+            or not (element_name(e) or e.get("role") in CLAUDE_FIELDS | CLAUDE_SWITCHES)
+        ):
+            continue
+        key = (e.get("role"), element_name(e))
+        if key == last and key[1]:
+            continue
+        last = key
+        out.append({**e, "n": len(out) + 1})
+        if e.get("role") in CLAUDE_SWITCHES:  # said in words: whether a setting is on is what it looks for
+            out[-1]["value"] = CLAUDE_ONOFF.get(str(e.get("value")).lower(), e.get("value"))
+        if len(out) == CLAUDE_CONTROLS:
+            break
+    return out

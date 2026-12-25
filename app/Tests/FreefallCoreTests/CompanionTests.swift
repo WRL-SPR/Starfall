@@ -5,17 +5,10 @@ import Testing
 /// Settings persistence, shortcut rules, microphone choice, answer text,
 /// disclosure and the memory file. No microphone, no registered hotkeys.
 @Suite struct CompanionTests {
-    func freshDefaults() -> UserDefaults {
-        let name = "freefall.tests.\(UUID().uuidString)"
-        let d = UserDefaults(suiteName: name)!
-        d.removePersistentDomain(forName: name)
-        return d
-    }
-
     // MARK: Settings persistence
 
     @Test func defaultsKeepTheCurrentBehaviour() {
-        let s = CompanionSettings.load(from: freshDefaults())
+        let s = CompanionSettings.load(from: MemoryDefaults())
         #expect(s.talk == Shortcut.defaultTalk)
         #expect(s.talk.display == "⌃Space")
         #expect(s.stop == nil)  // Esc twice only
@@ -24,7 +17,7 @@ import Testing
     }
 
     @Test func settingsRoundTrip() {
-        let d = freshDefaults()
+        let d = MemoryDefaults()
         var s = CompanionSettings()
         s.talk = Shortcut("option+cmd+k")!
         s.stop = Shortcut("control+option+cmd+.")!
@@ -38,7 +31,7 @@ import Testing
     }
 
     @Test func unreadableOrUnsafeSavedSettingsFallBack() {
-        let d = freshDefaults()
+        let d = MemoryDefaults()
         d.set(Data("not json".utf8), forKey: CompanionSettings.defaultsKey)
         #expect(CompanionSettings.load(from: d) == CompanionSettings())
         // Older or tampered settings: a reserved talk key and a stop equal to it.

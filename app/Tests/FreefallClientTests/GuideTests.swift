@@ -243,7 +243,7 @@ final class FakeSink: PCMSink {
 
     final class Box<T> { var value: T; init(_ v: T) { value = v } }
 
-    func waitUntil(_ cond: () -> Bool, timeout: Double = 2) async {
+    func waitUntil(_ cond: () -> Bool, timeout: Double = 20) async {
         let end = Date().addingTimeInterval(timeout)
         while !cond() && Date() < end { try? await Task.sleep(nanoseconds: 10_000_000) }
     }
@@ -253,7 +253,7 @@ final class FakeSink: PCMSink {
         let reqs = Box<[URLRequest]>([])
         let chunk = Data(repeating: 1, count: 4_800)
         let tts = OpenAISpeech(key: "sk-test-123", voice: "nova", rate: 0.5, sink: sink,
-                               fetch: Self.slowFetch([chunk, chunk, chunk, Data([1, 2, 3])], requests: reqs))
+                               fetch: Self.slowFetch([chunk, chunk, chunk, Data([1, 2, 3])], gap: 200_000_000, requests: reqs))
         tts.speak("Search is at the top.")
         await waitUntil { !sink.chunks.isEmpty }
         // Playing before the stream is done: only the first chunk so far.

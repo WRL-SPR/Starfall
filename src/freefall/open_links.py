@@ -37,6 +37,8 @@ def instant_link(name: str) -> str | None:
 def link_error(name: str) -> str | None:
     """Plain app and folder names are resolved by the client as before."""
     name = name.strip()
+    if in_app := re.fullmatch(r"[^:/]{1,60}? (https?://.*)", name, re.I):  # `Safari https://...`
+        return link_error(in_app[1])
     if not SCHEME.match(name):
         return None
     if name.partition(":")[0].lower() not in {"http", "https", "mailto"}:

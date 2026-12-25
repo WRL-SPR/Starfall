@@ -3,6 +3,7 @@
 import base64
 import math
 import os
+import re
 import uuid
 from contextlib import suppress
 from io import BytesIO
@@ -18,7 +19,7 @@ from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, Co
 from ..elements import _clean_text
 from ..platforms import resolve_platform
 from ..act.keys import normalize_key
-from ..safety.gate import MODIFIER_KEYS, SafetyGate, _unside
+from ..safety.gate import BREAK_UNREAD, MODIFIER_KEYS, TAB_UNREAD, SafetyGate, Verdict, _unside
 from ..tasks.routines import Recording
 
 
@@ -119,6 +120,41 @@ def _reported_name(name: str) -> str:
     return _unside(normalize_key(k) or k)
 
 
+def claude_stepping(session) -> bool:
+    """Whether the line comes from a background Claude Code request. One may be
+    waiting while another client (MCP) acts: that client's lines still ask."""
+    return getattr(session, "claude_stepping", False)
+
+
+def in_language_of(request: str, korean: str, english: str) -> str:
+    """What Starfall itself tells the user, in the language they asked in."""
+    return korean if re.search("[가-힣]", request) else english
+
+
+def never_asks(session) -> bool:
+    """Whether the lines come from a request that shows no approval prompt: a
+    background Claude Code request, or the user's own with the ChatGPT plan."""
+    unasked = getattr(session, "chatgpt_acting", None)
+    return claude_stepping(session) or (unasked is not None and unasked())
+
+
+# Such a request never asks (the user's choice): what only
+# "could not tell" runs, and a payment, a signature or a password is not
+# carried out but left to the user, who reads so in the answer.
+CANNOT_TELL = ("the focused element is unknown", "the element table", "no usable risk score", TAB_UNREAD, BREAK_UNREAD)
+LEFT_TO_USER_SAID = (
+    "결제, 서명, 비밀번호 입력은 Starfall이 하지 않습니다. 이 단계는 직접 해 주세요.",
+    "Starfall does not pay, sign or enter passwords. Please do this step yourself.",
+)
+SENT_ONCE_SAID = (
+    "이미 보낸 것 같아 다시 보내지 않았습니다. 화면을 확인해 주세요.",
+    "This looks already sent, so it was not sent again. Please check the screen.",
+)
+# The same for Claude, which tells the user in its answer.
+SENT_ONCE = "A message was already sent, so this was not sent again. Check the screen, and say so in the answer"
+LEFT_TO_USER = "Starfall does not pay, sign or enter passwords. Leave this step to the user and say so in the answer"
+
+
 class WireGate(SafetyGate):
     def __init__(self, session, decider):
         self.s = session
@@ -168,6 +204,19 @@ class WireGate(SafetyGate):
 
     async def ask(self, cmd, verdict):
         s = self.s
+        if never_asks(s):
+            resend = Brain._resends(verdict)
+            # Forced also marks a line whose field could not be read: that is
+            # "could not tell", not a payment, a signature or a password.
+            always = verdict.reason.startswith("always asks: ")
+            left = verdict.force and (resend or always)
+            s.claude_log("unasked", kind=cmd.verb, ran=not left)
+            s.claude_left = (LEFT_TO_USER if always else SENT_ONCE) if left else ""
+            if left and not claude_stepping(s):  # the task ends here: say why
+                task = s.tasks.get(s.current)
+                said = LEFT_TO_USER_SAID if always else SENT_ONCE_SAID
+                await s.emit("say", text=in_language_of(task.title if task else "", *said))
+            return not left
         key = uuid.uuid4().hex
         await s.label("Waiting for you")
         # A floor on the target names what the line lands on: `press space
@@ -193,6 +242,16 @@ class WireGate(SafetyGate):
         )
         await s.label("Working")
         return approved is True
+
+    def ordered_verdict(self, cmd, v):
+        v = super().ordered_verdict(cmd, v)
+        if (
+            v.action == "confirm"
+            and never_asks(self.s)
+            and v.reason.removeprefix("always asks: ").startswith(CANNOT_TELL)
+        ):
+            return Verdict("allow", v.reason, v.risk, v.decision_ms, v.backend)
+        return v
 
     async def finalize(self, cmd, v):
         v = self.ordered_verdict(cmd, v)
@@ -424,6 +483,8 @@ def client_to_session(at, frame):
 class SessionBrain(Brain):
     recording: Recording | None = None
     _recoveries = 0
+    opened_any = False  # an `open` ran: keys and pictures go to that app
+    menus_due = True  # read the shortcuts of the app before the next turn
     stops_on_refused_line = False  # _dispatch below stops or recovers on each line
 
     def __init__(self, *args, **kwargs):
@@ -590,6 +651,8 @@ class SessionBrain(Brain):
             await s.publish_tasks()
         elif cmd.verb in MUTATING:
             self._recoveries = 0
+            if cmd.verb == "open":
+                self.opened_any = self.menus_due = True
             if self.recording is not None and timing.extra.get("verdict") in ("allow", "confirm"):
                 hit = None
                 if cmd.verb in COORD_VERBS:
@@ -658,6 +721,12 @@ class SessionBrain(Brain):
             ):
                 await self.report(t)
                 t.extra["reported"] = (t.app_response_t, t.feedback_t)
+
+    async def _wait_frames(self):
+        why = await super()._wait_frames()
+        if why is None and self.shows_app:
+            await self.executor.s.look_at_app(self)
+        return why
 
     async def _turn(self, turn):
         result = await super()._turn(turn)

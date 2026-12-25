@@ -57,7 +57,12 @@ enum OnboardingRender {
             s.provider = ChatGPTPlan.providerName
             s.model = "default"
         },
-        Shot(name: "1-agent-manual", step: .agent, keyCheck: .done(.refused)) { s in
+        Shot(name: "1-agent-claude", step: .agent) { s in
+            s.agentAccounts = accounts([.codex, .claude])
+            s.chatgptSignIn = .chatgpt
+            s.claudeWidget = true
+        },
+        Shot(name: "1-agent-manual", step: .agent, keyCheck: .done(.refused), manualOpen: true) { s in
             s.agentAccounts = accounts([])
             s.provider = "Anthropic"
             s.model = BrainLaunch.provider(named: "Anthropic").defaultModel
@@ -77,6 +82,7 @@ enum OnboardingRender {
             s.speechModel = LocalSpeechModel.defaultID
             s.voiceOn = true
         },
+        Shot(name: "3-voice-apple", step: .voice) { s in s.speechModel = LocalSpeechModel.apple.id },
         Shot(name: "4-practice", step: .practice),
         Shot(name: "4-practice-typing", step: .practice, guide: .typing),
         Shot(name: "4-practice-done", step: .practice, guide: .done),
@@ -85,6 +91,7 @@ enum OnboardingRender {
     /// A fresh state shaped like a first launch: OpenAI picked, no key, Live
     /// off, consent given (so the later steps show their normal state).
     static func reset(_ s: AppState) {
+        s.claudeWidget = false
         s.keyIsSaved = { _ in false }  // a first launch: no key saved, no Keychain read
         s.provider = "OpenAI"
         s.model = "gpt-6-luna"

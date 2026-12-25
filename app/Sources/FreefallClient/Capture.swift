@@ -186,6 +186,126 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             if !stopped { startWatchdog() }
         }
         if stopped { stop() }  // stop() raced the asynchronous start
+        queue.async { [self] in
+            started = true
+            if focusing { applyFocus() }
+        }
+    }
+
+    // MARK: One app's window (background Claude Code requests)
+
+    /// Only this app's front window is captured, also where other windows
+    /// cover it: a whole wide display scaled to `maxEdge` is unreadable.
+    private var wantedFocus: ProcessIdentity?
+    private var focusing = false
+    private var started = false
+    private var isFocused: Bool { options.mode == .screen && bound != nil }
+
+    /// Capture `app` alone (nil: the whole display again), then send one
+    /// picture at once. No other frame goes out in between.
+    func focus(_ app: ProcessIdentity?) {
+        guard options.mode == .screen, options.targetApp == nil else { return }
+        queue.async { [self] in
+            guard !stopped, !focusing || app != wantedFocus else { return }
+            if !focusing, started, app == bound {
+                if app == nil { return }
+                lastRegionCheck = -1
+                refreshRegionIfDue()  // when it moved, the new region sends its own frame
+                shoot()
+                return
+            }
+            if app == nil, !focusing, !started { return }
+            wantedFocus = app
+            focusing = true
+            regionPending = true  // drops every frame until the new filter is live
+            filterGeneration &+= 1
+            if started { applyFocus() }
+        }
+    }
+
+    private func applyFocus() {
+        let want = wantedFocus
+        guard let s = stream else { return }
+        Task {
+            var app: SCRunningApplication?
+            var content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            if let want {  // an app just opened may not show its window yet
+                let deadline = Date().addingTimeInterval(4)
+                while true {
+                    app = content.flatMap { Self.capturableApp(pid: want.pid, in: $0) }
+                    if app != nil || stopped || !(Date() < deadline) { break }
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                    content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+                }
+            }
+            var done: (full: DisplayGeometry, area: DisplayGeometry, filter: SCContentFilter)?
+            if let content {
+                let place = app.flatMap { app in
+                    Displays.all().lazy.compactMap { d in Self.focusRegion(windows: Self.windowBounds(pid: app.processID), in: d).map { (d, $0) } }.first
+                }
+                let full = place?.0 ?? Displays.geometry(for: options.displayID)
+                if let d = content.displays.first(where: { $0.displayID == full.id }) {
+                    let filter = place != nil && app != nil ? Self.appFilter(d, app: app!)
+                        : Self.displayFilter(d, content: content, includeOwn: options.includeOwnWindows,
+                                             me: ProcessInfo.processInfo.processIdentifier)
+                    let area = place?.1 ?? full
+                    if (try? await s.updateContentFilter(filter)) != nil,
+                       (try? await s.updateConfiguration(configuration(for: area, full: full))) != nil {
+                        done = (full, area, filter)
+                    }
+                }
+            }
+            let applied = mach_absolute_time(), result = done, shown = app != nil
+            queue.async { [self] in
+                guard !stopped else { return }
+                guard wantedFocus == want else { return applyFocus() }  // another app was asked for meanwhile
+                focusing = false
+                guard let result else {  // never a frame of unknown content: capture starts anew
+                    stop()
+                    onError?("capture stopped: the target app exited")
+                    return
+                }
+                bound = shown && result.area != result.full ? want : nil
+                targetPID = bound?.pid
+                fullDisplay = result.full
+                display = result.area
+                snapshotFilter = result.filter
+                filterGeneration &+= 1
+                regionSince = applied
+                gate.reset()
+                regionPending = false
+                onLog?("capture region \(Self.describe(result.area)) on display \(result.full.id)")
+                shoot()
+            }
+        }
+    }
+
+    /// One picture now, without waiting for a change or the heartbeat.
+    private func shoot() {
+        guard !stopped, !regionPending else { return }
+        let asked = clock.now(), generation = filterGeneration
+        snapshot(configuration(for: display)) { [weak self] pb in
+            guard let self else { return }
+            self.queue.async {
+                guard let pb, !self.stopped, self.filterGeneration == generation,
+                      let area = self.geometry(of: pb, displayTime: nil) else { return }
+                self.emit(pb, width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb), changed: nil, area: area, captured: asked)
+            }
+        }
+    }
+
+    /// The front window on `display` and whatever of the same app lies on it
+    /// (dialogs), padded. `windows` are front to back. Nil when none is there.
+    static func focusRegion(windows: [(x: Double, y: Double, w: Double, h: Double)], in display: DisplayGeometry) -> DisplayGeometry? {
+        let full = CGRect(x: display.x, y: display.y, width: display.widthPt, height: display.heightPt)
+        let rects = windows.map { CGRect(x: $0.x, y: $0.y, width: $0.w, height: $0.h) }
+            .filter { $0.width >= 40 && $0.height >= 40 && full.contains(CGPoint(x: $0.midX, y: $0.midY)) }
+        guard let front = rects.first else { return nil }
+        // A dialog in front is seen with the window under it, not alone.
+        let main = rects.first { $0 != front && $0.contains(CGPoint(x: front.midX, y: front.midY)) && $0.width * $0.height > front.width * front.height } ?? front
+        let kept = rects.filter { $0 == front || $0 == main || main.contains(CGPoint(x: $0.midX, y: $0.midY)) && $0.width * $0.height < main.width * main.height }
+        return CaptureSource.cropRegion(windows: kept.map { (Double($0.minX), Double($0.minY), Double($0.width), Double($0.height)) },
+                                        display: display, pad: 0)
     }
 
     static let stoppedError = NSError(domain: "Freefall", code: 3, userInfo: [NSLocalizedDescriptionKey: "capture stopped"])
@@ -362,7 +482,8 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         // No window to crop to (closed, minimised, screen locked): keep the
         // current crop instead of widening to the whole display. The mask
         // drops frames that show no window anyway.
-        guard let next = Self.appRegion(pid: pid, in: fullDisplay), next != display else { return }
+        guard let next = isFocused ? Self.focusRegion(windows: appWindows(pid), in: fullDisplay) : Self.appRegion(pid: pid, in: fullDisplay),
+              next != display else { return }
         onLog?("capture region \(Self.describe(display)) -> \(Self.describe(next))")
         // Until the new configuration is live, frames are dropped; afterwards
         // only frames captured after the switch (and of the new size) are
@@ -378,6 +499,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
                     self.gate.reset()
                 }
                 self.regionPending = false
+                if self.isFocused { self.shoot() }
             }
         }
     }
@@ -641,7 +763,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         guard !stopped else { return }
         let jpeg: Data?
         var windows: Int?
-        if options.guardsFrames {
+        if options.guardsFrames || isFocused {
             // Private mode: only while the bound process instance is
             // alive, and only the pixels inside its own window rectangles,
             // whatever the capture filter returned. No window here: send nothing.

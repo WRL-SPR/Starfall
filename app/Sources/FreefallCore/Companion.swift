@@ -33,13 +33,14 @@ public struct CompanionSettings: Codable, Equatable, Sendable {
     /// ⌃Space here (`SystemShortcuts.holds`), a talk shortcut of ⌃Space, the
     /// default or one saved before the clash was known, becomes ⌃⇧Space, once.
     /// `moved` is true when a saved ⌃Space was changed: the app says so.
+    /// With nothing saved there is no choice to keep, so it moves on every launch.
     public static func load(from d: UserDefaults, symbolicHotKeys: [String: Any]?,
                             keyboardSources: Int) -> (settings: CompanionSettings, moved: Bool) {
         var s = load(from: d)
-        guard !d.bool(forKey: talkMovedKey), s.talk == Shortcut.defaultTalk,
+        let stored = d.data(forKey: defaultsKey) != nil
+        guard !(stored && d.bool(forKey: talkMovedKey)), s.talk == Shortcut.defaultTalk,
               SystemShortcuts.holds(s.talk, symbolicHotKeys: symbolicHotKeys, keyboardSources: keyboardSources)
         else { return (s, false) }
-        let stored = d.data(forKey: defaultsKey) != nil
         s.talk = SystemShortcuts.fallbackTalk
         if s.stop == s.talk { s.stop = nil }
         if stored { s.save(to: d) }

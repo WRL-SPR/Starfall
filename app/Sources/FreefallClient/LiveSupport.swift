@@ -132,6 +132,45 @@ public enum AXSearch {
         return (p0.x, p0.y, max(1, p1.x - p0.x), max(1, p1.y - p0.y))
     }
 
+    /// The keyboard shortcuts in the app's own menus, read without opening
+    /// one: what this version of the app, in its language, answers to.
+    static func menuShortcuts(of a: NSRunningApplication?, limit: Int = 120, within: TimeInterval = 0.5) -> (String?, [AXElementInfo]) {
+        guard let a else { return (nil, []) }
+        let root = AXNode.application(pid: a.processIdentifier), end = Date().addingTimeInterval(within)
+        AXUIElementSetMessagingTimeout(root.element, 0.2)
+        guard let bar = root.node(kAXMenuBarAttribute) else { return (a.localizedName, []) }
+        var out: [AXElementInfo] = []
+        // Breadth first: every menu's own items before any submenu's.
+        var queue = bar.children.dropFirst().flatMap(\.children)  // without the Apple menu
+        var at = 0
+        while at < queue.count, at < 60, out.count < limit, Date() < end {
+            let menu = queue[at]
+            at += 1
+            for item in menu.children {
+                guard out.count < limit, Date() < end else { break }
+                let mods = (item.attr(kAXMenuItemCmdModifiersAttribute) as? NSNumber)?.intValue ?? 8
+                let char = item.string(kAXMenuItemCmdCharAttribute) ?? ""
+                let code = (item.attr(kAXMenuItemCmdVirtualKeyAttribute) as? NSNumber)?.intValue
+                if let combo = shortcut(char: char, code: code, modifiers: mods) {
+                    let title = item.title
+                    if !title.isEmpty { out.append(AXElementInfo(role: "AXMenuItem", title: title, value: combo, x: 0, y: 0, w: 1, h: 1)) }
+                } else if at <= 16 { queue += item.children }  // a submenu
+            }
+        }
+        return (a.localizedName, out)
+    }
+
+    /// A menu item's key as `press` takes it, or nil. `modifiers` as in
+    /// kAXMenuItemCmdModifiers: 1 shift, 2 option, 4 control, 8 without Command.
+    static func shortcut(char: String, code: Int?, modifiers: Int) -> String? {
+        guard (0..<16).contains(modifiers) else { return nil }  // the fn key: not pressed here
+        let named = [36: "return", 48: "tab", 49: "space", 51: "delete", 53: "escape", 123: "left", 124: "right", 125: "down", 126: "up"]
+        let c = char.trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters)).lowercased()
+        guard let key = Keys.codes[c] != nil && c != "+" ? c : code.flatMap({ named[$0] }) else { return nil }
+        let held = [(4, "control"), (2, "option"), (1, "shift")].filter { modifiers & $0.0 != 0 }.map(\.1) + (modifiers & 8 == 0 ? ["cmd"] : [])
+        return held.isEmpty ? nil : (held + [key]).joined(separator: "+")
+    }
+
     /// The app's open menus, popovers, sheets and dialogs, found cheaply
     /// (a few attribute reads, no tree walk): dialog windows, sheets and
     /// popovers directly in a window, menus and popovers hanging off the

@@ -23,7 +23,7 @@ public enum OnboardingStep: Int, CaseIterable, Sendable, Comparable {
     /// The short name of the page.
     public var name: String {
         switch self {
-        case .agent: return "Agent"
+        case .agent: return "Assistant"
         case .share: return "What is sent"
         case .permissions: return "Permissions"
         case .voice: return "Voice"
@@ -67,7 +67,7 @@ public enum OnboardingTab: Int, CaseIterable, Sendable {
 
     public var name: String {
         switch self {
-        case .agent: return "Agent"
+        case .agent: return "Assistant"
         case .permissions: return "Permissions"
         case .voice: return "Voice"
         }

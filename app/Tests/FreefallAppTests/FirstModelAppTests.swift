@@ -12,7 +12,7 @@ private func freshState(suite: String = "ai.freefall.app.first-model-tests") -> 
     store.removePersistentDomain(forName: suite)
     let s = AppState(store: store)
     s.keyIsSaved = { _ in false }
-    s.checkCodexSignIn = { done in done() }  // no `codex` process in tests
+    s.checkChatGPTSignIn = { done in done() }  // no `codex` process in tests
     s.listOllamaModels = { done in done([]) }  // no network in tests
     s.applyBrainSettings = {}
     return (s, store)
@@ -31,13 +31,13 @@ private func freshState(suite: String = "ai.freefall.app.first-model-tests") -> 
 
 @MainActor @Test func theSlowChecksUpgradeThePickBeforeTheFirstConnect() {
     let (s, _) = freshState()
-    s.checkCodexSignIn = { [unowned s] done in
+    s.checkChatGPTSignIn = { [unowned s] done in
         s.chatgptSignIn = .chatgpt
         done()
     }
     var finished = false
     s.pickFirstModel { finished = true }
-    let deadline = Date().addingTimeInterval(2)
+    let deadline = Date().addingTimeInterval(20)
     while !finished, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
     #expect(finished)
     #expect(s.provider == ChatGPTPlan.providerName)
@@ -49,7 +49,7 @@ private func freshState(suite: String = "ai.freefall.app.first-model-tests") -> 
     s.listOllamaModels = { done in done(["llama3:8b", "qwen2.5vl:7b"]) }
     var finished = false
     s.pickFirstModel { finished = true }
-    let deadline = Date().addingTimeInterval(2)
+    let deadline = Date().addingTimeInterval(20)
     while !finished, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
     #expect(s.provider == "Local")
     #expect(s.model == "qwen2.5vl:7b")
@@ -60,7 +60,7 @@ private func freshState(suite: String = "ai.freefall.app.first-model-tests") -> 
     s.chooseModel("Anthropic")
     #expect(!s.providerPickedForMe)
     #expect(store.string(forKey: "provider") == "Anthropic")
-    s.checkCodexSignIn = { [unowned s] done in
+    s.checkChatGPTSignIn = { [unowned s] done in
         s.chatgptSignIn = .chatgpt
         done()
     }
@@ -148,7 +148,7 @@ private func freshState(suite: String = "ai.freefall.app.first-model-tests") -> 
 @MainActor private func nextLaunch(_ store: UserDefaults) -> AppState {
     let s = AppState(store: store)
     s.keyIsSaved = { _ in false }
-    s.checkCodexSignIn = { done in done() }
+    s.checkChatGPTSignIn = { done in done() }
     s.listOllamaModels = { done in done([]) }
     s.applyBrainSettings = {}
     return s

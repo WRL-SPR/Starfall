@@ -23,7 +23,7 @@ struct WidgetDockTests {
                 let a = d.rect(in: f, expanded: false)
                 let b = d.rect(in: f, expanded: true)
                 let star = d.rect(in: f, expanded: false, active: true)
-                #expect(star.size == CGSize(width: 84, height: 82))
+                #expect(star.size == CGSize(width: 128, height: 126))
                 #expect(f.contains(star))
                 #expect(star.minX == a.minX || star.maxX == a.maxX || star.midX == a.midX)
                 #expect(f.contains(a) && f.contains(b))
@@ -37,26 +37,18 @@ struct WidgetDockTests {
 }
 
 struct AnswerLayoutTests {
-    @Test func oneDismissClearsVisibleAndQueuedLines() {
-        var buffer = CaptionBuffer()
-        buffer.pending = ["가","나","다","라","마"]
-        for _ in 0..<4 { _ = buffer.advance() }
-        #expect(buffer.visible == ["나","다","라"])
-        buffer.clear()
-        #expect(buffer.visible.isEmpty)
-        #expect(buffer.advance() == nil)
-        buffer.pending.append("다음 답변")
-        #expect(buffer.advance() == "다음 답변")
-        #expect(buffer.visible == ["다음 답변"])
-    }
-    @Test func sentencesAndWrapping() {
-        let text = "검색했어요. 창을 열었어요. 결과는 3.14입니다."
-        #expect(AnswerLayout.lines(text, limit: 620) == ["검색했어요.", "창을 열었어요.", "결과는 3.14입니다."])
-        let long = String(repeating: "긴문장🌟", count: 25)
-        let lines = AnswerLayout.lines(long, limit: 130)
-        #expect(lines.count > 3)
-        #expect(lines.joined() == long)
-        #expect(AnswerLayout.lines("  ", limit: 620).isEmpty)
+    /// A sentence stays on one line while it fits, and the card grows with the answer.
+    @Test func theCardFitsItsWords() {
+        #expect(AnswerLayout.sentences("검색했어요. 창을 열었어요.\n\n결과는 3.14입니다.") == "검색했어요.\n창을 열었어요.\n결과는 3.14입니다.")
+        #expect(AnswerLayout.sentences("  \n ").isEmpty)
+        let screen = CGRect(x: 0, y: 0, width: 1512, height: 900)
+        let one = AnswerLayout.card("트랙패드의 탭하여 클릭하기가 꺼져 있어서 켜고, 확인까지 마쳤습니다.", in: screen)
+        let short = AnswerLayout.card("켰습니다.", in: screen)
+        #expect(one.size.height == short.size.height && one.size.width > short.size.width)
+        let three = AnswerLayout.card("하나\n둘\n셋", in: screen)
+        #expect(three.size.height > one.size.height && !three.scrolls)
+        let long = AnswerLayout.card(String(repeating: "긴 문장입니다. ", count: 600), in: screen)
+        #expect(long.scrolls && long.size.height == 450 && long.size.width <= 1512 * 0.8 + 6)
     }
     @Test func compactAnswersOnly() {
         #expect(!AnswerLayout.shows("듣는 중"))
