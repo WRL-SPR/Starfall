@@ -129,6 +129,7 @@ def _key_vendor(spec: str) -> str | None:
         "whisper-local",
         "chatgpt",
         "codex",
+        "apple",  # the app transcribes (audio/local_speech.py APPLE)
         "parakeet",
         "canary",
         "whisper",
@@ -578,7 +579,7 @@ def _model_fixes(
         fixes.append(
             "No model is reachable: no API key in the environment and no local server running. Pick one: "
             "export OPENROUTER_API_KEY=... (one key, many models), start Ollama (ollama serve), or "
-            "use your ChatGPT plan: install the Codex CLI, run codex login, then --provider chatgpt:. "
+            "use your ChatGPT plan: sign in once with python -m freefall.providers.chatgpt_plan login, then --provider chatgpt:. "
             "Using the app instead? Paste the key in Freefall.app > Settings > Models; the app hands it "
             "only to the brain it starts, not to this terminal. To try it with no model at all: "
             "freefall run --provider fake:demo --text hi"
@@ -718,10 +719,17 @@ def chatgpt_plan_check(cfg: Config, find=None, status=None) -> tuple[str, str | 
     """(status line, fix or None) for "Use my ChatGPT plan". Runs only
     `codex login status` and reports its category: never a token, never the
     CLI's own output, and Codex's credential files are never opened."""
-    from .providers import chatgpt
+    from .providers import chatgpt, chatgpt_plan
 
+    if split_spec(cfg.provider)[0] != "codex":
+        chosen = split_spec(cfg.provider)[0] == "chatgpt"
+        ok = chatgpt_plan.signed_in() is not None
+        line = ("signed in with ChatGPT" if ok else "not signed in") + (
+            "; selected" if chosen else "; use it with --provider chatgpt:"
+        )
+        return line, None if ok or not chosen else f"The ChatGPT plan is selected but not signed in. {chatgpt_plan.SIGN_IN_HINT}"
     codex = (find or chatgpt.find_codex)(cfg)
-    selected = split_spec(cfg.provider)[0] in ("chatgpt", "codex")
+    selected = True
     if not codex:
         if chatgpt.ownership_issue():
             line = "Codex CLI lookup skipped (file ownership checks unavailable on this platform)"

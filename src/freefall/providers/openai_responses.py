@@ -37,8 +37,7 @@ class OpenAIResponses:
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
 
-    async def stream(self, messages: list[Message], *, images=(), tools=(), max_tokens=800):
-        self.timing = StreamTiming()
+    async def body(self, messages, images, tools, max_tokens) -> dict:
         body = {
             "model": self.model,
             "input": inputs(messages, images),
@@ -48,10 +47,35 @@ class OpenAIResponses:
         }
         if tools:
             body["tools"] = [{"type": "function", **asdict(t)} for t in tools]
+        return body
+
+    async def key(self) -> str:
         key = self.api_key or os.environ.get("OPENAI_API_KEY")
         if not key:
             raise ProviderError("no OpenAI API key (set OPENAI_API_KEY)")
-        async with httpx.AsyncClient(timeout=60) as client:
+        return key
+
+    def http(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(timeout=60)
+
+    def refused(self, status: int, body: bytes, retry_after=None) -> ProviderError:
+        """The body says why (invalid_api_key, model_not_found,
+        rate_limit_exceeded); keys are scrubbed from it."""
+        reason = _safe_error_text(body, limit=200)
+        return ProviderError(
+            f"HTTP {status} from {httpx.URL(self.base_url).host}" + (f": {reason}" if reason else ""),
+            status=status,
+            retry_after=retry_after,
+        )
+
+    def failed(self, kind: str, event: dict) -> ProviderError:
+        return ProviderError(f"OpenAI Responses: {kind}" + _event_reason(event))
+
+    async def stream(self, messages: list[Message], *, images=(), tools=(), max_tokens=800):
+        self.timing = StreamTiming()
+        key = await self.key()
+        body = await self.body(messages, images, tools, max_tokens)
+        async with self.http() as client:
             async with client.stream(
                 "POST",
                 f"{self.base_url}/responses",
@@ -61,13 +85,10 @@ class OpenAIResponses:
                 self.timing.mark_headers()
                 host = httpx.URL(self.base_url).host
                 if not response.is_success:
-                    # The body says why (invalid_api_key, model_not_found,
-                    # rate_limit_exceeded); keys are scrubbed from it.
-                    reason = _safe_error_text(await response.aread(), limit=200)
-                    raise ProviderError(
-                        f"HTTP {response.status_code} from {host}" + (f": {reason}" if reason else ""),
-                        status=response.status_code,
-                        retry_after=parse_retry_after(response.headers.get("retry-after")),
+                    raise self.refused(
+                        response.status_code,
+                        await response.aread(),
+                        parse_retry_after(response.headers.get("retry-after")),
                     )
                 saw_event = False
                 async for line in response.aiter_lines():
@@ -98,7 +119,7 @@ class OpenAIResponses:
                         "response.incomplete",
                         "response.refusal.done",
                     ):
-                        raise ProviderError(f"OpenAI Responses: {kind}" + _event_reason(event))
+                        raise self.failed(kind, event)
                 if not saw_event:
                     kind = response.headers.get("content-type", "").split(";")[0] or "no content type"
                     raise ProviderError(f"{host} sent no stream events (reply type {kind})")

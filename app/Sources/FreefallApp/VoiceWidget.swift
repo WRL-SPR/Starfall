@@ -10,8 +10,8 @@ enum WidgetDock: String, CaseIterable {
 
     func rect(in frame: CGRect, expanded: Bool, active: Bool = false, horizontal: CGFloat? = nil) -> CGRect {
         let margin: CGFloat = 12
-        let width = min(active ? 84 : (expanded ? 492 : 250), frame.width - 2 * margin)
-        let height: CGFloat = active ? 82 : 58
+        let width = min(active ? 128 : (expanded ? 492 : 250), frame.width - 2 * margin)
+        let height: CGFloat = active ? 126 : 58
         let x, y: CGFloat
         switch self {
         case .topLeft, .left, .bottomLeft: x = frame.minX + margin
@@ -29,46 +29,35 @@ enum WidgetDock: String, CaseIterable {
     }
 }
 
-struct CaptionBuffer {
-    var pending: [String] = []
-    private(set) var visible: [String] = []
-
-    mutating func advance() -> String? {
-        guard !pending.isEmpty else { return nil }
-        let message = pending.removeFirst()
-        if visible.count == 3 { visible.removeFirst() }
-        visible.append(message)
-        return message
-    }
-
-    mutating func clear() {
-        visible.removeAll()
-        pending.removeAll()
-    }
-}
-
 enum AnswerLayout {
-    static func lines(_ text: String, limit: CGFloat) -> [String] {
-        let font = NSFont.systemFont(ofSize: 16, weight: .medium)
-        func fits(_ s: String) -> Bool { (s as NSString).size(withAttributes: [.font: font]).width <= limit }
+    static let font = NSFont.systemFont(ofSize: 23, weight: .semibold)
+    static let inset = NSSize(width: 30, height: 20)
+    static let closeRoom: CGFloat = 26
+
+    /// One sentence per line; a line wraps only when it is wider than the card may get.
+    static func sentences(_ text: String) -> String {
         var result: [String] = []
         for paragraph in text.split(whereSeparator: { $0.isNewline }) {
             let source = String(paragraph)
             source.enumerateSubstrings(in: source.startIndex..<source.endIndex, options: .bySentences) { sentence, _, _, _ in
-                var line = ""
-                for word in (sentence ?? "").split(whereSeparator: { $0.isWhitespace }) {
-                    let joined = line.isEmpty ? String(word) : line + " " + word
-                    if fits(joined) { line = joined; continue }
-                    if !line.isEmpty { result.append(line); line = "" }
-                    for ch in word {
-                        if !line.isEmpty && !fits(line + String(ch)) { result.append(line); line = "" }
-                        line.append(ch)
-                    }
-                }
+                let line = (sentence ?? "").trimmingCharacters(in: .whitespaces)
                 if !line.isEmpty { result.append(line) }
             }
         }
-        return result
+        return result.joined(separator: "\n")
+    }
+
+    /// The card for `text`: as wide as its longest line, as tall as all of
+    /// them, up to a part of the screen; beyond that it scrolls.
+    static func card(_ text: String, in frame: CGRect) -> (size: NSSize, scrolls: Bool) {
+        let side = 2 * inset.width + closeRoom, widest = min(1240, frame.width * 0.8) - side
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = 6
+        let r = (text as NSString).boundingRect(with: NSSize(width: widest, height: .greatestFiniteMagnitude),
+                                                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                                                attributes: [.font: font, .paragraphStyle: style])
+        let tall = ceil(r.height) + 2 * inset.height + 6, most = floor(frame.height * 0.5)
+        return (NSSize(width: min(ceil(r.width), widest) + side + 6, height: min(tall, most)), tall > most)
     }
 
     static func shows(_ title: String) -> Bool {
@@ -99,61 +88,48 @@ enum AnswerLayout {
     }
 }
 
-/// One transparent canvas. Only the text capsules and the single close control draw.
-private final class CaptionCanvas: NSView {
-    private var rows: [NSView] = []
-    private var dismissButton: NSView?
-    override var isOpaque: Bool { false }
+final class AnswerCardModel: ObservableObject {
+    @Published var text = ""
+    @Published var scrolls = false
+}
 
-    func append(_ message: String, dismiss: @escaping () -> Void) {
-        if rows.count == 3 { rows.removeFirst().removeFromSuperview() }
-        let row = NSHostingView(rootView:
-            Text(verbatim: message)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(.white).lineLimit(1).fixedSize()
-                .padding(.horizontal, 15).frame(height: 34)
-                .background(Color.black.opacity(0.72), in: Capsule()))
-        row.wantsLayer = true
-        row.setFrameSize(NSSize(width: ceil(row.fittingSize.width), height: 34))
-        addSubview(row)
-        rows.append(row)
-        if dismissButton == nil {
-            let close = NSHostingView(rootView:
-                Button(action: dismiss) {
-                    Image(systemName: "xmark").font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.white).frame(width: 24, height: 24)
-                        .background(Color.black.opacity(0.65), in: Circle())
-                        .frame(width: 30, height: 34).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel(sfText("Dismiss all")).help(sfText("Dismiss all")))
-            close.sizingOptions = []
-            close.setFrameSize(NSSize(width: 30, height: 34))
-            addSubview(close)
-            dismissButton = close
-        }
+/// The answer, or what Claude does right now, on one card.
+struct AnswerCard: View {
+    @ObservedObject var model: AnswerCardModel
+    let dismiss: () -> Void
+    private var words: some View {
+        Text(verbatim: model.text)
+            .font(Font(AnswerLayout.font as CTFont)).lineSpacing(6).foregroundStyle(.white)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, AnswerLayout.inset.width)
+            .padding(.trailing, AnswerLayout.inset.width + AnswerLayout.closeRoom)
+            .padding(.vertical, AnswerLayout.inset.height)
+            .id(model.text).transition(.opacity)
     }
-
-    var canvasSize: NSSize {
-        NSSize(width: (rows.map { $0.frame.width }.max() ?? 0) + 72,
-               height: CGFloat(rows.count) * 41 - 7)
-    }
-
-    func arrange() {
-        dismissButton?.setFrameOrigin(NSPoint(x: bounds.maxX - 31, y: bounds.maxY - 34))
-        for (index, row) in rows.reversed().enumerated() {
-            row.setFrameOrigin(NSPoint(x: (bounds.midX - row.frame.width/2).rounded(), y: CGFloat(index) * 41))
-            guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { continue }
-            let rise = CABasicAnimation(keyPath: "position.y")
-            rise.isAdditive = true
-            rise.fromValue = -41
-            rise.toValue = 0
-            rise.duration = 0.24
-            rise.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            row.layer?.add(rise, forKey: "captionRise")
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Group {
+                if model.scrolls { ScrollView { words } } else { words }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            Button(action: dismiss) {
+                CloseMark().fill(.white.opacity(0.85)).frame(width: 15, height: 15)
+                    .frame(width: 40, height: 40).contentShape(Rectangle())
+            }.buttonStyle(.plain).padding(8).accessibilityLabel(sfText("Dismiss all")).help(sfText("Dismiss all"))
         }
+        .modifier(CardGlass())
     }
 }
 
-private final class OrbPanel: NSPanel {
+/// A panel whose glass is always the live one. macOS draws glass in a window
+/// that is not active as a flat grey: no bending, no lit rim, no tint. This
+/// panel never takes the keyboard, so it would always look that way. Should a
+/// later macOS stop asking, only the flat look comes back.
+class GlassPanel: NSPanel {
+    @objc(_hasActiveAppearance) func drawsActiveGlass() -> Bool { true }
+}
+
+private final class OrbPanel: GlassPanel {
     var nebula = false
     var editing = false
     override func animationResizeTime(_ newFrame: NSRect) -> TimeInterval { 0.21 }
@@ -163,6 +139,7 @@ private final class OrbPanel: NSPanel {
     }
     override var canBecomeKey: Bool { editing }
     var typeText: (() -> Void)?
+    var pickModel: (() -> Void)?
     var closeText: (() -> Void)?
     override func cancelOperation(_ sender: Any?) { closeText?() }
     var hideWidget: (() -> Void)?
@@ -207,8 +184,9 @@ private final class OrbPanel: NSPanel {
                 if !dragging && abs(start.y - frame.midY) <= 20 {
                     let dx = start.x - frame.midX
                     if dx >= -113 && dx < -85 { hideWidget?(); return }
-                    if dx < 67 && dx > -116 { typeText?() }
-                    if dx >= 67 && dx < 120 { tapped?() }
+                    if dx < 36 && dx > -116 { typeText?() }
+                    if dx >= 36 && dx < 73 { pickModel?() }
+                    if dx >= 73 && dx < 120 { tapped?() }
                 }
             }
         default: super.sendEvent(event)
@@ -261,7 +239,7 @@ final class VoiceWidget {
     }
     private var subtitles: AnyCancellable?
     private let captionPanel: NSPanel = {
-        let window = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+        let window = GlassPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                              backing: .buffered, defer: false)
         window.animationBehavior = .none
         window.backgroundColor = .clear
@@ -274,52 +252,53 @@ final class VoiceWidget {
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         return window
     }()
-    private var captions = CaptionBuffer()
-    private var nextLine: DispatchWorkItem?
+    private let card = AnswerCardModel()
+    private var working = false  // the card shows progress, not an answer
     private var answerScreen: NSScreen?
 
     private func dismissCaptions() {
-        nextLine?.cancel()
-        nextLine = nil
-        captions.clear()
+        working = false
         captionPanel.orderOut(nil)
-        captionPanel.contentView = nil
     }
 
-    private func layoutCaptions() {
+    private func layoutCaptions(animated: Bool = false) {
         let current = NSScreen.screens.first { $0 == answerScreen }
-        guard let frame = (current ?? panel.screen ?? NSScreen.main)?.visibleFrame,
-              !captions.visible.isEmpty else { return }
-        let size = captionPanel.frame.size
-        captionPanel.setFrame(AnswerLayout.rect(frame: frame, point: nil, widget: panel.frame, size: size), display: true)
+        guard let frame = (current ?? panel.screen ?? NSScreen.main)?.visibleFrame, !card.text.isEmpty else { return }
+        let fit = AnswerLayout.card(card.text, in: frame)
+        card.scrolls = fit.scrolls
+        let to = AnswerLayout.rect(frame: frame, point: nil, widget: panel.frame, size: fit.size)
+        guard animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            captionPanel.setFrame(to, display: true)
+            return
+        }
+        NSAnimationContext.runAnimationGroup { step in
+            step.duration = 0.3
+            step.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1)
+            captionPanel.animator().setFrame(to, display: true)
+        }
     }
 
     private func display(_ caption: AppState.Caption?) {
-        guard let caption, AnswerLayout.shows(caption.title) else { return }
+        guard let caption else {  // a new turn, or stopped: what it was doing is over
+            if working { dismissCaptions() }
+            return
+        }
+        guard AnswerLayout.shows(caption.title) else { return }
+        let text = AnswerLayout.sentences(caption.text)
+        guard !text.isEmpty else { return }
+        working = caption.title == "진행"
         let point = caption.point.map { CGPoint(x: $0.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - $0.y) }
         answerScreen = point.flatMap { p in NSScreen.screens.first { $0.frame.contains(p) } } ?? panel.screen ?? NSScreen.main
-        guard let frame = answerScreen?.visibleFrame else { return }
-        let lines = AnswerLayout.lines(caption.text, limit: min(620, frame.width - 132))
-        guard !lines.isEmpty else { return }
-        captions.pending.append(contentsOf: lines)
-        if nextLine == nil { presentNext() }
-    }
-
-    private func presentNext() {
-        nextLine = nil
-        guard let message = captions.advance() else { return }
-        let canvas = (captionPanel.contentView as? CaptionCanvas) ?? CaptionCanvas(frame: .zero)
-        if captionPanel.contentView !== canvas { captionPanel.contentView = canvas }
-        canvas.append(message) { [weak self] in self?.dismissCaptions() }
-        captionPanel.setContentSize(canvas.canvasSize)
-        layoutCaptions()
-        canvas.arrange()
-        captionPanel.orderFrontRegardless()
-        if !captions.pending.isEmpty {
-            let item = DispatchWorkItem { [weak self] in self?.presentNext() }
-            nextLine = item
-            DispatchQueue.main.asyncAfter(deadline: .now() + min(4, max(1.65, Double(message.count)/12)), execute: item)
+        if captionPanel.contentView as? NSHostingView<AnswerCard> == nil {
+            let host = NSHostingView(rootView: AnswerCard(model: card) { [weak self] in self?.dismissCaptions() })
+            host.sizingOptions = []
+            captionPanel.contentView = host
         }
+        // The card on screen grows or shrinks to the new words.
+        let shown = captionPanel.isVisible
+        withAnimation(shown ? .easeOut(duration: 0.2) : nil) { card.text = text }
+        layoutCaptions(animated: shown)
+        captionPanel.orderFrontRegardless()
     }
 
     init(_ state: AppState) {
@@ -333,7 +312,7 @@ final class VoiceWidget {
         panel.level = .floating
         panel.backgroundColor = .clear
         panel.isOpaque = false
-        panel.hasShadow = true
+        panel.hasShadow = false  // the glass casts its own
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -361,9 +340,9 @@ final class VoiceWidget {
                 let (listening, phase, confirming, live) = values
                 guard let self else { return }
                 let busy = ticket != nil || phase == .thinking || phase == .working || phase == .waiting || (self.state.conversation && !listening)
-                let title = ticket != nil ? "Claude Code" : confirming ? "승인 대기" : live ? "Live" : listening ? "듣는 중" :
+                let title = confirming ? "승인 대기" : live ? "Live" : listening ? "듣는 중" :
                     phase == .thinking ? "생각 중" : phase == .working ? "작업 중" :
-                    phase == .waiting ? "입력 대기" : busy ? "처리 중" : phase == .error ? "다시 시도" : "음성 명령"
+                    phase == .waiting ? "입력 대기" : busy ? "생각 중" : phase == .error ? "다시 시도" : "음성 명령"
                 let icon = confirming ? "hand.raised.fill" : listening || live ? "waveform" :
                     busy ? "stop.fill" : "mic.fill"
                 let changed = self.panel.nebula != (icon != "mic.fill")
@@ -372,13 +351,20 @@ final class VoiceWidget {
                 self.presentation.icon = icon
                 self.presentation.title = title
                 if changed, self.panel.isVisible, let frame = NSScreen.screens.first?.visibleFrame {
-                    self.panel.hasShadow = !self.panel.nebula
                     self.resize(self.state.widgetDock.rect(in: frame, expanded: false, active: self.panel.nebula, horizontal: self.horizontal))
                 }
                 self.updateVisibility()
                 self.panel.typeText = { [weak self] in if !busy { self?.edit() } }
                 if self.panel.editing && (busy || listening || confirming || live) { self.closeEditor() }
             }
+        panel.pickModel = { [weak self] in
+            guard let self, self.presentation.icon == "mic.fill", let view = self.panel.contentView else { return }
+            self.closeEditor()
+            let menu = AssistantMenu.build(self.state) { NSApp.sendAction(#selector(AppDelegate.openSettingsWindow), to: nil, from: nil) }
+            AssistantMenu.refresh(self.state)
+            menu.popUp(positioning: nil, at: self.panel.convertPoint(fromScreen: NSEvent.mouseLocation), in: view)
+        }
+        AssistantMenu.refresh(state)
         panel.tapped = { [weak self] in
             guard let self, self.state.overlay.model.confirm == nil else { return }
             self.closeEditor()
@@ -389,6 +375,7 @@ final class VoiceWidget {
         }
         let bar = ConversationBar(state: state, ui: presentation, close: { [weak self] in self?.closeEditor() },
                                   edit: { [weak self] in self?.panel.typeText?() },
+                                  pick: { [weak self] in self?.panel.pickModel?() },
                                   mic: { [weak self] in self?.panel.tapped?() })
         let host = NSHostingView(rootView: bar)
         host.sizingOptions = []
@@ -399,18 +386,19 @@ final class VoiceWidget {
     }
 }
 
-private final class ComposerState: ObservableObject {
+final class ComposerState: ObservableObject {
     @Published var hover = false
     @Published var editing = false
     @Published var icon = "mic.fill"
     @Published var title = "말하기"
 }
 
-private struct ConversationBar: View {
+struct ConversationBar: View {
     @ObservedObject var state: AppState
     @ObservedObject var ui: ComposerState
     let close: () -> Void
     let edit: () -> Void
+    let pick: () -> Void
     let mic: () -> Void
     @FocusState private var focused: Bool
     private func submit() {
@@ -422,26 +410,32 @@ private struct ConversationBar: View {
     var body: some View {
         Group {
             if ui.icon != "mic.fill" {
-                NebulaControl(model: state.overlay.model, title: sfText(ui.title), listening: ui.icon == "waveform",
+                NebulaControl(model: state.overlay.model, title: sfText(state.listening && state.hearing ? "인식 중" : ui.title),
+                              listening: ui.icon == "waveform",
                               canStop: ui.icon != "hand.raised.fill", stop: mic)
                     .transition(.opacity.combined(with: .scale(scale: 0.86)))
             } else {
                 composer
             }
         }
-        .animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .easeInOut(duration: 0.2), value: ui.icon)
-        .padding(.horizontal, ui.icon == "mic.fill" ? 8 : 0).frame(height: ui.icon == "mic.fill" ? 58 : 82)
+        .animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .spring(duration: 0.3, bounce: 0.12), value: ui.icon)
+        .padding(.horizontal, orb ? 0 : 8).frame(height: orb ? 126 : 58)
+    }
+
+    private var orb: Bool { ui.icon != "mic.fill" }
+    private var mark: ModelMark { ModelMark(provider: state.provider, claudeWidget: state.claudeWidget) }
+
+    private var assistant: String {
+        state.claudeWidget && !state.claudeModel.isEmpty ? "Claude " + state.claudeModel.capitalized
+            : ModelMark.name(provider: state.provider, claudeWidget: state.claudeWidget)
+            + (AssistantMenu.chatgptModels(state).first(where: \.chosen).map { " " + $0.title } ?? "")
     }
 
     private var composer: some View {
         HStack(spacing: 6) {
             if ui.hover && ui.icon == "mic.fill" {
                 Button { state.showWidget = false } label: {
-                    Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 19, height: 19)
-                        .background(LinearGradient(colors: [.cyan, .indigo], startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
-                        .overlay(Circle().strokeBorder(.white.opacity(0.45), lineWidth: 0.7))
+                    CloseMark().fill(.primary).frame(width: 13, height: 13)
                         .frame(width: 28, height: 32).contentShape(Rectangle())
                 }.accessibilityLabel(sfText("Hide widget")).help(sfText("Hide widget"))
                  .transition(.opacity.combined(with: .scale(scale: 0.8)))
@@ -453,8 +447,8 @@ private struct ConversationBar: View {
                         .onAppear { DispatchQueue.main.async { focused = true } }
                 } else {
                     Button(action: edit) {
-                        Text(verbatim: ui.icon == "mic.fill" ? (state.draft.isEmpty ? (state.claudeWidget ? "Claude Code" : sfText("How can I help?")) : state.draft) : ui.title)
-                            .lineLimit(1).foregroundStyle(.secondary)
+                        Text(verbatim: state.draft.isEmpty ? sfText("How can I help?") : state.draft)
+                            .lineLimit(1).foregroundStyle(.primary.opacity(0.85))
                             .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }.help(sfText("Click to type"))
                 }
@@ -462,15 +456,24 @@ private struct ConversationBar: View {
             if ui.editing && !state.draft.isEmpty {
                 Button(action: submit) { Image(systemName: "arrow.up.circle.fill").font(.system(size: 24)).foregroundStyle(Color.accentColor) }.help(sfText("Send"))
             }
+            // Beside the microphone: this is who the words go to.
+            Button(action: pick) {
+                HStack(spacing: 2) {
+                    ModelIcon(mark: mark, size: 20)
+                    Image(systemName: "chevron.down").font(.system(size: 7, weight: .bold)).foregroundStyle(.secondary)
+                }.frame(height: 32).contentShape(Rectangle())
+            }.help(assistant + " · " + sfText("Choose model")).accessibilityLabel(sfText("Choose model") + ", " + assistant)
+             .id(mark).transition(.scale(scale: 0.5).combined(with: .opacity))
             Button(action: mic) {
-                Group {
-                    Image(systemName: ui.icon).font(.system(size: 18, weight: .medium))
-                }.frame(width: 38,height: 38).contentShape(Rectangle())
+                Image(systemName: "mic").font(.system(size: 17, weight: .regular)).foregroundStyle(.primary)
+                    .opacity(ui.hover ? 1 : 0.8)
+                    .scaleEffect(ui.hover ? 1.06 : 1)
+                    .frame(width: 38, height: 38).contentShape(Rectangle())
             }.disabled(state.live || ui.icon == "hand.raised.fill")
              .accessibilityLabel(sfText(ui.title)).help(ui.icon == "mic.fill" ? sfText("Start conversation") : sfText("Stop"))
         }
-        .animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .spring(duration: 0.26, bounce: 0.18), value: state.listening)
-        .buttonStyle(.plain).padding(.leading, ui.hover && ui.icon == "mic.fill" ? 4 : 16).padding(.trailing, 7).frame(maxWidth: .infinity).frame(height: 40)
+        .animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .spring(duration: 0.26, bounce: 0.18), value: mark)
+        .buttonStyle(.plain).padding(.leading, ui.hover && ui.icon == "mic.fill" ? 4 : 16).padding(.trailing, 3).frame(maxWidth: .infinity).frame(height: 40)
         .modifier(BarGlass())
         .contentShape(Capsule())
         .onHover { over in
@@ -481,7 +484,7 @@ private struct ConversationBar: View {
     }
 }
 
-private final class NebulaMotion: ObservableObject { @Published var hovering = false; @Published var rotating = false }
+private final class NebulaMotion: ObservableObject { @Published var hovering = false }
 private struct NebulaControl: View {
     @ObservedObject var model: BuddyModel
     let title: String
@@ -493,20 +496,12 @@ private struct NebulaControl: View {
         Button(action: { if canStop { stop() } }) {
             VStack(spacing: 0) {
                 ZStack {
-                    ListeningStar(model: model, thinking: !listening)
-                        .scaleEffect(1.14)
-                        .shadow(color: .indigo.opacity(0.35), radius: 4)
-                    if flag.hovering && canStop {
-                        Image(systemName: "stop.fill").font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.white).frame(width: 22, height: 22)
-                            .background(.indigo.gradient, in: Circle())
-                            .overlay(Circle().stroke(.white.opacity(0.65), lineWidth: 1))
-                            .offset(x: 18, y: 15)
-                    }
-                }.frame(width: 64, height: 62).contentShape(Circle())
-                Text(verbatim: title).font(.system(size: 10, weight: .medium))
-                    .lineLimit(1).minimumScaleFactor(0.8)
-                    .padding(.horizontal, 7).frame(height: 18).modifier(CaptionGlass())
+                    NebulaView(model: model, listening: listening, stopping: flag.hovering && canStop)
+                }.frame(width: 112, height: 104).contentShape(Circle())
+                Text(verbatim: title).font(.system(size: 11, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                    .contentTransition(.opacity)
+                    .animation(.easeOut(duration: 0.2), value: title)
+                    .padding(.horizontal, 9).frame(height: 20).modifier(CaptionGlass())
             }
         }.buttonStyle(.plain)
          .onHover { flag.hovering = $0 }
@@ -514,54 +509,12 @@ private struct NebulaControl: View {
     }
 }
 
-private struct ListeningStar: View {
-    @ObservedObject var model: BuddyModel
-    let thinking: Bool
-    @StateObject private var flag = NebulaMotion()
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    var body: some View {
-        let energy = thinking ? 0.45 : min(1, sqrt(max(0, model.micLevel)) * 1.35)
-        let motion = reduceMotion ? 0 : energy
-        ZStack {
-            // The star stays centred as the translucent wake stretches upwards.
-            ForEach(0..<3, id: \.self) { i in
-                let side = Double(i - 1)
-                let length = (i == 1 ? 40.0 : 29.0) + motion * 5
-                Capsule()
-                    .fill(LinearGradient(colors: [.clear, i == 0 ? .cyan : .indigo, .blue.opacity(0.45)],
-                                         startPoint: .top, endPoint: .bottom))
-                    .frame(width: i == 1 ? 16 : 7, height: length)
-                    .blur(radius: 2)
-                    .opacity(0.62 + energy * 0.3)
-                    .offset(x: side * 9, y: 10 - length / 2)
-            }.rotationEffect(.degrees(28 + (flag.rotating ? 360 : 0)))
-             .onChange(of: thinking && !reduceMotion, initial: true) { _, animate in
-                 if animate {
-                     withAnimation(.linear(duration: 2.1).repeatForever(autoreverses: false)) { flag.rotating = true }
-                 } else {
-                     var tx = Transaction(animation: nil)
-                     tx.disablesAnimations = true
-                     withTransaction(tx) { flag.rotating = false }
-                 }
-             }
-            Circle().fill(RadialGradient(colors: [.indigo, .blue.opacity(0.74), .cyan.opacity(0)],
-                                         center: .center, startRadius: 3, endRadius: 16))
-                .frame(width: 32, height: 32)
-            StarfallSpark().fill(.white).frame(width: 19, height: 25)
-                .scaleEffect(1 + motion * 0.22)
-                .shadow(color: .white.opacity(0.45 + energy * 0.55), radius: 2)
-        }.frame(width: 38, height: 38)
-         .scaleEffect(thinking || reduceMotion ? 1 : 0.81 + 0.49 * motion)
-         .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: motion)
-         .accessibilityHidden(true)
-    }
-}
-
-private struct BarGlass: ViewModifier {
+struct BarGlass: ViewModifier {
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
-            content.background(.black.opacity(0.13), in: Capsule()).glassEffect(.clear.interactive(), in: Capsule())
-                .overlay(Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.62), .white.opacity(0.08), .white.opacity(0.32)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.8))
+            // The system's glass alone: it bends what is behind it and lights
+            // its own rim. The tint keeps the white words readable over a page.
+            content.glassEffect(.regular.tint(.black.opacity(0.28)).interactive(), in: Capsule()).environment(\.colorScheme, .dark)
         } else { content.background(.regularMaterial, in: Capsule()) }
     }
 }
@@ -569,7 +522,19 @@ private struct BarGlass: ViewModifier {
 private struct CaptionGlass: ViewModifier {
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
-            content.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-        } else { content.background(.thinMaterial, in: RoundedRectangle(cornerRadius: 15)) }
+            content.glassEffect(.regular.tint(.black.opacity(0.35)), in: Capsule()).environment(\.colorScheme, .dark)
+        } else { content.background(.thinMaterial, in: Capsule()) }
+    }
+}
+
+/// The answer card's glass, dark enough for white words over any page.
+private struct CardGlass: ViewModifier {
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+        if #available(macOS 26.0, *) {
+            content.clipShape(shape).glassEffect(.regular.tint(.black.opacity(0.55)), in: shape).environment(\.colorScheme, .dark)
+        } else {
+            content.background(Color.black.opacity(0.78)).clipShape(shape).overlay(shape.strokeBorder(.white.opacity(0.16), lineWidth: 1))
+        }
     }
 }

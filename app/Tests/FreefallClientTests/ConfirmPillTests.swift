@@ -98,6 +98,11 @@ import FreefallCore
         #expect(overlay.model.confirm?.total == 3 && overlay.model.confirm?.asks == false)
     }
 
+    @Test func aQueryMayNameAPoint() {
+        #expect(ClientSession.queryPoint("@90,70") == CGPoint(x: 90, y: 70))
+        for other in [nil, "Calculator", "@90", "@90,", "@a,b", "@1,2,3", "@inf,1"] { #expect(ClientSession.queryPoint(other) == nil) }
+    }
+
     @Test func theQuestionIsAlwaysOnScreen() {
         let size = CGSize(width: 1440, height: 900), box = OverlayRootView.pillBox
         for at in [CGPoint.zero, CGPoint(x: 1440, y: 900), CGPoint(x: 700, y: 400)] {

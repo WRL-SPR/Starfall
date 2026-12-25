@@ -180,10 +180,14 @@ MODELS = {
     ),
 }
 DEFAULT = "parakeet:v3"
+# macOS's own model, run by the app: the text comes with the end of the
+# recording. This brain transcribes only when the app could not, with a
+# downloaded model (session.transcribe's fallback).
+APPLE = "apple:speech"
 
 
 def is_local(spec: str) -> bool:
-    return spec in MODELS
+    return spec in MODELS or spec == APPLE
 
 
 def models_root() -> Path:
@@ -222,6 +226,8 @@ def runtime_available() -> bool:
 
 def problem(spec: str) -> str | None:
     """Why this model cannot run now and what to do about it, or None."""
+    if spec == APPLE:
+        return None  # the app's own, nothing to set up here
     fix = f"Download it in Settings > Voice, or run: freefall speech-model install {spec}"
     if not python_supported():
         return UNSUPPORTED
@@ -385,7 +391,11 @@ class Model:
         if len(wave) < RATE // 10:
             return ""
         # The loaded model is shared. Override its default only for this utterance.
-        options = {"language": language_hint} if language_hint in MODELS[self.spec].languages else self.options
+        # Whisper knows 99 languages and guesses wrong on a single word, so the
+        # language the user set counts there too.
+        m = MODELS[self.spec]
+        told = language_hint in m.languages or (m.kind == "whisper" and language_hint)
+        options = {"language": language_hint} if told else self.options
         return str(self.asr.recognize(wave, sample_rate=RATE, **options)).strip()
 
 
@@ -395,6 +405,8 @@ _lock = threading.Lock()  # one load, and one utterance at a time
 
 def _run(spec: str, pcm: bytes | None, rate: int = RATE, language_hint: str = "") -> str:
     global _model
+    if spec == APPLE:
+        raise LocalSpeechError("The app could not transcribe this.")
     with _lock:
         if _model is None or _model.spec != spec:
             if why := problem(spec):
@@ -406,7 +418,7 @@ def _run(spec: str, pcm: bytes | None, rate: int = RATE, language_hint: str = ""
 
 def preload(spec: str) -> None:
     """Load the model in the background, so the first request does not wait."""
-    if problem(spec) is None:
+    if spec != APPLE and problem(spec) is None:
         threading.Thread(target=_run, args=(spec, None), name="speech-model", daemon=True).start()
 
 

@@ -58,7 +58,7 @@ public final class BuddyModel: ObservableObject {
         public var start: Double
         public var pausedFor: Double = 0
         public var hoverStart: Double?
-        /// Asked before an outside agent (Claude Code) sees the screen or acts:
+        /// Asked before Claude Code does something that cannot be undone:
         /// a panel in a fixed place, not the pill beside the companion.
         public var asks = false
         public func remaining(at time: Double) -> Double {
@@ -119,7 +119,8 @@ public final class BuddyModel: ObservableObject {
     var lastStateChange: Double = 0
     var errorStart: Double?
     var stateReset: Double?
-    var rawLevel: Double = 0
+    /// The microphone level as it came last (`micLevel` is the smoothed one).
+    public private(set) var rawLevel: Double = 0
 
     public init() {
         let p = Displays.pointer

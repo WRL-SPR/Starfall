@@ -183,21 +183,12 @@ struct SettingsView: View {
                         .font(T.callout).foregroundStyle(P.ink2)
                 }
             }
-            LabeledContent(sfText("Provider and model")) {
-                HStack {
-                    Picker("", selection: Binding(get: { state.provider }, set: { name in
-                        state.provider = name
-                        state.model = ModelChoice.preselectedModel(provider: name)
-                        state.brainSettingsChanged()
-                    })) {
-                        ForEach(BrainLaunch.providers, id: \.name) { Text($0.name).tag($0.name) }
-                    }.labelsHidden().frame(width: 110)
-                    TextField("", text: $state.model).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 130)
-                        .onSubmit { state.brainSettingsChanged() }
+            LabeledContent(sfText("AI model")) {
+                HStack(spacing: 8) {
+                    Text(state.claudeWidget ? "Claude" : ModelSettings.title(.provider(state.provider))).foregroundStyle(P.ink2)
+                    Button(sfText("Change")) { pane = .models }
                 }
             }
-            ModelPicksNote(provider: state.provider, model: state.model)
-            ChatGPTPlanRow(state: state)
         }
     }
 
@@ -221,43 +212,46 @@ struct SettingsView: View {
 
     var models: some View {
         Form {
-            Section(header: FormHeader(sfText("Widget assistant"))) {
-                Picker(sfText("Voice and text"), selection: $state.claudeWidget) {
-                    Text(state.provider.contains("Codex") || state.provider.contains("ChatGPT") ? "ChatGPT" : state.provider).tag(false)
-                    Text("Claude Code").tag(true)
-                }
-                .disabled(state.live || state.listening || state.conversation || state.claudeTicket != nil)
-                if state.claudeWidget {
-                    Text(sfText("Claude Code runs in the background with your Claude plan. Local speech only. Starfall asks before each screen share and action.")).font(T.caption)
+            if case .unreachable = state.status {
+                Section {
+                    LabeledContent(sfText("Brain")) {
+                        HStack(spacing: 8) { statusDot; Button(sfText("Retry")) { state.connect() } }
+                    }
+                    if let note = state.brainNote { Text(note).font(T.callout).foregroundStyle(P.ink2).textSelection(.enabled) }
                 }
             }
-            brainSection
-            Section(header: FormHeader(sfText("API keys"))) {
-                Picker(sfText("Key"), selection: $keyAccount) {
-                    ForEach(BrainLaunch.keyAccounts, id: \.self) { Text($0).font(T.mono) }
-                }
-                .onChange(of: keyAccount) { _, _ in
-                    keyDraft = KeychainDraft()
-                }
-                if KeychainStore.has(account: keyAccount) && !keyDraft.replacing {
-                    LabeledContent(sfText("Saved in Keychain")) {
-                        Button(sfText("Replace")) { keyDraft.beginReplacement() }
-                    }
-                } else {
-                    HStack {
-                        SecureField(sfText("Paste the key"), text: $keyDraft.value)
-                        Button(sfText("Save")) {
-                            if keyDraft.save(using: { KeychainStore.save($0, account: keyAccount) }) {
-                                state.keySaved(account: keyAccount)
-                            }
-                        }.disabled(!keyDraft.canSave)
-                    }
-                }
-                if keyDraft.saveFailed { Text(sfText("Could not save to Keychain. Try again.")).foregroundStyle(.red) }
-                Text(sfText("Keys stay in your login Keychain. Starfall hands the selected model's key (and the OpenAI key, for voice) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing the model restarts that brain. A brain you start yourself, or a remote one, uses its own environment."))
-                    .font(T.callout).foregroundStyle(P.ink2)
+            ModelSettings(state: state)
+            Section {
+                DisclosureGroup(sfText("Saved API keys")) { savedKeys }
             }
         }
+    }
+
+    /// Every key, also one kept for voice only.
+    @ViewBuilder var savedKeys: some View {
+        Picker(sfText("Key"), selection: $keyAccount) {
+            ForEach(BrainLaunch.keyAccounts, id: \.self) { Text($0).font(T.mono) }
+        }
+        .onChange(of: keyAccount) { _, _ in
+            keyDraft = KeychainDraft()
+        }
+        if KeychainStore.has(account: keyAccount) && !keyDraft.replacing {
+            LabeledContent(sfText("Saved in Keychain")) {
+                Button(sfText("Replace")) { keyDraft.beginReplacement() }
+            }
+        } else {
+            HStack {
+                SecureField(sfText("Paste the key"), text: $keyDraft.value)
+                Button(sfText("Save")) {
+                    if keyDraft.save(using: { KeychainStore.save($0, account: keyAccount) }) {
+                        state.keySaved(account: keyAccount)
+                    }
+                }.disabled(!keyDraft.canSave)
+            }
+        }
+        if keyDraft.saveFailed { Text(sfText("Could not save to Keychain. Try again.")).foregroundStyle(.red) }
+        Text(sfText("Keys stay in your login Keychain. Starfall hands the selected model's key (and the OpenAI key, for voice) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing the model restarts that brain. A brain you start yourself, or a remote one, uses its own environment."))
+            .font(T.callout).foregroundStyle(P.ink2)
     }
 
     var safety: some View { Form { safetySection } }
@@ -379,7 +373,8 @@ struct SettingsView: View {
 
     var voice: some View {
         Form {
-            Section(header: FormHeader(sfText("Voice"))) {
+            SpeechRecognitionSection(state: state)
+            Section(header: FormHeader(sfText("Microphone"))) {
                 Picker(sfText("Microphone"), selection: Binding(get: { state.companion.microphoneUID ?? "" },
                                                         set: { state.companion.microphoneUID = $0.isEmpty ? nil : $0 })) {
                     Text(sfText("System default")).tag("")
@@ -388,33 +383,9 @@ struct SettingsView: View {
                         Text(sfText("Not connected (system default)")).tag(uid)
                     }
                 }
-                LabeledContent(sfText("Format")) { Text("24 kHz mono, 40 ms chunks").font(T.mono).foregroundStyle(P.ink2) }
                 Text(sfText("The microphone opens while you hold the talk keys, and stays open while Live is on. A chosen microphone that is unplugged falls back to the system default."))
                     .font(T.callout).foregroundStyle(P.ink2)
             }
-            Section(header: FormHeader(sfText("Speech to text"))) {
-                Toggle(isOn: Binding(get: { state.voiceLocal }, set: { on in state.setVoiceLocal(on) })) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(sfText("Voice stays on this Mac"))
-                        Text("Your speech is turned into text by a Whisper server on this Mac (\(BrainLaunch.Voice.localURL)), never sent to a cloud service. The text of your request still goes to the model you picked. Live mode stays off while this is on, because it streams your voice to its model. Set up the server once: the README section Voice that stays on your Mac.")
-                            .font(T.callout).foregroundStyle(P.ink2)
-                        if let m = LocalSpeechModel.named(state.speechModel) {
-                            // The model wins over this switch, so off here does not mean Live can start.
-                            Text("\(m.name) is picked below, in Speech recognition. Live mode stays off while it is, even with this switch off.")
-                                .font(T.callout).foregroundStyle(P.ink2)
-                        }
-                    }
-                }
-                Picker(sfText("Language"), selection: Binding(get: { state.voiceLanguage }, set: { code in
-                    state.voiceLanguage = code
-                    state.brainSettingsChanged()
-                })) {
-                    ForEach(BrainLaunch.Voice.languages, id: \.code) { Text($0.name).tag($0.code) }
-                }
-                Text(sfText("The language you speak. It goes to speech to text and tells the model how to read your request. Applies to the brain Starfall starts."))
-                    .font(T.callout).foregroundStyle(P.ink2)
-            }
-            SpeechRecognitionSection(state: state)
             Section(header: FormHeader(sfText("Spoken replies"))) {
                 Toggle(isOn: $state.voiceOn) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -459,8 +430,25 @@ struct SettingsView: View {
                         : sfText("Needs an OpenAI key (Settings > Models). Until then replies are spoken on this Mac.")))
                     .font(T.callout).foregroundStyle(P.ink2)
             }
+            whisperServer
         }
         .onAppear { microphoneList = state.microphones.inputDevices() }
+    }
+
+    /// A Whisper server the user runs, for whoever set one up.
+    var whisperServer: some View {
+        Section {
+            DisclosureGroup(sfText("Your own Whisper server")) {
+                Toggle(isOn: Binding(get: { state.voiceLocal }, set: { on in state.setVoiceLocal(on) })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(sfText("Use the server on this Mac"))
+                        Text(BrainLaunch.Voice.localURL).font(T.mono).foregroundStyle(P.ink2)
+                        Text(sfText("Counts only while Cloud is chosen above. Your voice then goes to that server instead of a cloud service."))
+                            .font(T.callout).foregroundStyle(P.ink2)
+                    }
+                }
+            }
+        }
     }
 
     @ViewState var launchAtLogin = false

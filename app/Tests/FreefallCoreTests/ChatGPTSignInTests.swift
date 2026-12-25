@@ -2,15 +2,15 @@ import Foundation
 import Testing
 @testable import FreefallCore
 
-/// "Sign in with ChatGPT" runs `codex login` from the app
-/// instead of telling the user to open Terminal.
+/// "Continue with ChatGPT" runs the brain's sign-in module from the app.
 @Suite struct ChatGPTSignInTests {
-    @Test func theSignInRunsCodexLoginOnly() {
+    @Test func theSignInRunsTheBrainsModuleOnly() {
         #expect(ChatGPTPlan.signInArguments == ["login"])
+        #expect(ChatGPTPlan.module == ["-I", "-m", "freefall.providers.chatgpt_plan"])
         #expect(ChatGPTPlan.signInTimeout == 180)
     }
 
-    @Test func signInIsOfferedOnlyWhenCodexIsInstalledAndNotOnTheChatGPTPlan() {
+    @Test func signInIsOfferedOnlyWhenItCanRunAndIsNotDone() {
         #expect(ChatGPTPlan.SignIn.signedOut.canSignIn)
         #expect(ChatGPTPlan.SignIn.apiKey.canSignIn)
         #expect(ChatGPTPlan.SignIn.unknown.canSignIn)
@@ -40,10 +40,13 @@ import Testing
         #expect(ChatGPTPlan.signInFailure(exitCode: 15, timedOut: true, cancelled: false, after: .signedOut)?
             .contains("longer than 3 minutes") == true)
         #expect(ChatGPTPlan.signInFailure(exitCode: 0, timedOut: false, cancelled: false, after: .apiKey)?
-            .contains("still signed in with an API key") == true)
+            .contains("Still signed in with an API key") == true)
         #expect(ChatGPTPlan.signInFailure(exitCode: 1, timedOut: false, cancelled: false, after: .signedOut)
-            == "Codex could not finish signing in (exit 1). Try again.")
+            == "ChatGPT sign-in did not finish. Try again.")
+        for (code, words) in [(3, "not allowed"), (4, "different ChatGPT account"), (5, "No connection")] {
+            #expect(ChatGPTPlan.signInFailure(exitCode: Int32(code), timedOut: false, cancelled: false, after: .signedOut)?.contains(words) == true)
+        }
         #expect(ChatGPTPlan.signInFailure(exitCode: 0, timedOut: false, cancelled: false, after: .unknown)?
-            .contains("did not report a ChatGPT sign-in") == true)
+            .contains("did not report a sign-in") == true)
     }
 }

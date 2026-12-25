@@ -25,16 +25,17 @@ private final class FakeMic: MicrophoneStreaming {
 }
 
 @MainActor
-private func watchState(_ mic: FakeMic) -> AppState {
+private func watchState(_ mic: FakeMic, speechModel: String? = nil) -> AppState {
     KeychainStore.service = "ai.freefall.listening-watch-tests"
-    let suite = "ai.freefall.app.listening-watch-tests"
+    let suite = "ai.freefall.app.listening-watch-tests" + (speechModel == nil ? "" : ".conversation")
     let store = UserDefaults(suiteName: suite)!
     store.removePersistentDomain(forName: suite)
+    if let speechModel { store.set(speechModel, forKey: "speechModel"); store.set("background", forKey: "mode") }
     let s = AppState(store: store, mic: mic)
     s.keyIsSaved = { _ in false }
     s.chatgptSignIn = .chatgpt
     s.agentAccounts = [.codex: .signedIn, .claude: .missing, .antigravity: .missing]
-    s.speechModel = ""
+    if speechModel == nil { s.speechModel = "" }
     s.provider = "OpenAI"
     s.model = "gpt-6-luna"
     s.captureMode = .screen
@@ -346,4 +347,170 @@ private func runOverlayErrorReset(_ state: AppState) {
     mic.emit(Data(repeating: 0, count: 1920))  // nor does the recovery
     #expect(state.overlay.model.state == .waiting && state.overlay.model.confirm != nil)
     state.endLive(notify: false)
+}
+
+// MARK: - A conversation goes on after each Claude request
+
+private func heard(_ role: String, _ text: String) -> LiveTranscript {
+    let data = try! JSONSerialization.data(withJSONObject: ["role": role, "text": text, "final": true])
+    return try! JSONDecoder().decode(LiveTranscript.self, from: data)
+}
+
+@MainActor private func settle(_ done: () -> Bool) async {
+    for _ in 0..<200 where !done() { try? await Task.sleep(nanoseconds: 10_000_000) }
+}
+
+/// Speech, then a pause: one spoken turn.
+@MainActor private func speak(_ mic: FakeMic, _ state: AppState) async {
+    for _ in 0..<6 { mic.emit(Data(repeating: 8, count: 1920)) }
+    for _ in 0..<50 { mic.emit(Data(count: 1920)) }
+    await settle { state.claudeTicket != nil }
+}
+
+@MainActor private func claudeConversation(_ mic: FakeMic) throws -> (AppState, ClientSession) {
+    let state = watchState(mic, speechModel: "whisper:turbo")
+    state.consent = Disclosure.Consent(accepted: Set(state.recipients(includeLive: true)))
+    state.claudeWidget = true
+    UserDefaults.standard.removeObject(forKey: "starfall.claudeWidget")  // other tests start without it
+    let session = try #require(state.session)
+    try #require(state.effectiveMode == .background)
+    state.wire(session)
+    state.beginConversation()
+    try #require(state.conversation && state.listening)
+    return (state, session)
+}
+
+@MainActor @Test func listensAgainAfterEveryAnswer() async throws {
+    let mic = FakeMic()
+    let (state, session) = try claudeConversation(mic)
+    for (turn, role) in ["answer:", "unheard:", "unnamed:", "answer:"].enumerated() {
+        await speak(mic, state)
+        let id = try #require(state.claudeTicket)
+        #expect(!state.listening && state.conversation, "the microphone rests while Claude works")
+        session.events.liveTranscript(heard(role + id, "13"))
+        await settle { state.listening }
+        #expect(state.listening && state.claudeTicket == nil && mic.starts == turn + 2, "\(role) \(state.status)")
+    }
+    state.stop()
+    #expect(!state.listening && !state.conversation)
+}
+
+@MainActor @Test func aConversationEndsWhenTheUserSaysOrPressesStop() async throws {
+    for spoken in [true, false] {
+        let mic = FakeMic()
+        let (state, session) = try claudeConversation(mic)
+        await speak(mic, state)
+        let id = try #require(state.claudeTicket)
+        if spoken { session.events.liveTranscript(heard("stopped:" + id, "")) } else { state.stop() }
+        session.events.liveTranscript(heard("answer:" + id, "late"))
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        #expect(!state.listening && !state.conversation && mic.starts == 1)
+    }
+}
+
+/// The shortcut: a tap opens a conversation and the next one ends it; held,
+/// it listens until it is let go.
+@MainActor @Test func theTalkShortcutTapsAndHolds() async throws {
+    let mic = FakeMic()
+    let (state, _) = try claudeConversation(mic)
+    state.talkKeyDown()
+    #expect(!state.conversation && !state.listening, "a tap during a conversation ends it")
+    state.talkKeyUp()
+    #expect(!state.conversation && !state.listening)
+    var now = 0.0
+    state.audioClock = { now }
+    state.talkKeyDown()
+    #expect(state.listening && !state.conversation)
+    now = 0.1
+    state.talkKeyUp()
+    #expect(state.listening && state.conversation, "a tap opens a conversation")
+    state.stop()
+    state.talkKeyDown()
+    now = 2
+    state.talkKeyUp()
+    #expect(!state.listening && !state.conversation && state.claudeTicket != nil, "what was said is sent")
+    state.stop()
+}
+
+/// Esc is taken only while there is something to stop; one goes on to the app
+/// in front, two within a second end the conversation.
+@MainActor @Test func escTwiceEndsListening() async throws {
+    let mic = FakeMic()
+    let (state, _) = try claudeConversation(mic)
+    var now = 10.0
+    state.audioClock = { now }
+    var passed = 0
+    state.escapeKey { passed += 1 }
+    #expect(state.canStop && state.conversation && passed == 0, "it waits for a second one")
+    await settle { passed == 1 }
+    #expect(passed == 1 && state.conversation, "one Esc belongs to the app in front")
+    now = 12
+    state.escapeKey { passed += 1 }
+    now = 12.2
+    state.escapeKey { passed += 1 }
+    #expect(!state.listening && !state.conversation && !state.canStop)
+    try await Task.sleep(nanoseconds: 700_000_000)
+    #expect(passed == 1, "neither of the two reaches the app in front")
+}
+
+// MARK: - Speech while a request is worked on
+
+private final class FakeSpeech: LiveSpeech {
+    var said: [String]
+    init(_ said: [String]) { self.said = said }
+    func begin(_ locale: Locale, partial: @escaping (String) -> Void) {}
+    func feed(_ pcm: Data) {}
+    func finish() async -> String? { said.removeFirst() }
+    func cancel() {}
+}
+
+@Test func whatIsSaidMeanwhileIsUnderstood() {
+    func m(_ t: String, soon: Bool = false, name: Bool = false) -> Aside.Meaning { Aside.meaning(t, soon: soon, needsName: name).0 }
+    #expect(m("그만해.") == .stop && m("멈춰 줘", soon: true) == .stop && m("스타폴, 중지", name: true) == .stop && m("멈춰", name: true) == .stop)
+    #expect(m("침착맨 영상 틀어 줘", soon: true) == .addTo)
+    #expect(m("아니, 계산기 열어 줘") == .instead && m("메모장도 열어 줘") == .next)
+    #expect(m("  .") == .ignore && m("오늘의 뉴스입니다", name: true) == .ignore)
+    #expect(Aside.meaning("스타폴 메모장 열어 줘", soon: false, needsName: true) == (.next, "메모장 열어 줘"))
+}
+
+/// A sentence goes on after a pause, a second request waits its turn, and
+/// "stop" ends it: none of it is lost because the first part is being worked on.
+@MainActor @Test func theMicrophoneStaysOpenWhileItWorks() async throws {
+    let mic = FakeMic()
+    let (state, session) = try claudeConversation(mic)
+    let speech = FakeSpeech(["침착맨 영상 틀어 줘", "메모장도 열어 줘", "그만"])
+    var now = 0.0
+    state.audioClock = { now }
+    state.otherAudio = { false }
+    state.makeAside = { speech }
+    func sayAside() {
+        for _ in 0..<6 { mic.emit(Data(repeating: 8, count: 1920)) }
+        for _ in 0..<50 { mic.emit(Data(count: 1920)) }
+    }
+    await speak(mic, state)
+    session.events.heard("사파리로 유튜브에서")
+    let first = try #require(state.claudeTicket)
+    #expect(state.aside != nil && !state.listening && state.conversation)
+
+    now = 1
+    sayAside()
+    await settle { state.claudeTicket != nil && state.claudeTicket != first }
+    let second = try #require(state.claudeTicket)
+    #expect(second != first && state.lastRequest == "사파리로 유튜브에서 침착맨 영상 틀어 줘" && state.conversation && state.aside != nil)
+
+    // Words right after the request, once it has begun to act, wait too:
+    // the work under way is never thrown away for them.
+    state.workActed = true
+    now = 2
+    sayAside()
+    await settle { state.nextRequest != nil }
+    #expect(state.nextRequest == "메모장도 열어 줘" && state.claudeTicket == second, "the work under way is not disturbed")
+    session.events.liveTranscript(heard("answer:" + second, "틀었습니다"))
+    await settle { state.lastRequest == "메모장도 열어 줘" }
+    #expect(state.claudeTicket != nil && state.claudeTicket != second && state.nextRequest == nil)
+
+    now = 60
+    sayAside()
+    await settle { !state.conversation }
+    #expect(!state.conversation && state.claudeTicket == nil && state.aside == nil && !state.listening)
 }

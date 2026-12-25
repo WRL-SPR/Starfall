@@ -169,8 +169,21 @@ public struct LocalSpeechModel: Equatable, Sendable, Identifiable {
               note: "Accurate, 99 languages. Slow without a recent Mac: about 10 s a sentence on Intel. Uses up to 4 GB of memory."),
     ]
 
+    /// macOS's own model: the app runs it, so there is nothing to download with the brain.
+    public static let apple = LocalSpeechModel(id: "apple:speech", name: "Apple", size: "macOS",
+        note: "Fastest: words appear while you speak. Built into macOS 26 and later.")
+
     /// The saved choice, or nil (cloud) when it names no model here.
-    public static func named(_ id: String?) -> LocalSpeechModel? { all.first { $0.id == id } }
+    public static func named(_ id: String?) -> LocalSpeechModel? { ([apple] + all).first { $0.id == id } }
+
+    /// Whether it can write down this language (ISO 639-1).
+    public func understands(_ language: String) -> Bool {
+        switch id {
+        case "parakeet:v3": return "bg hr cs da nl en et fi fr de el hu it lv lt mt pl pt ro ru sk sl es sv uk".split(separator: " ").contains { $0 == language }
+        case "canary:180m-flash": return ["en", "de", "es", "fr"].contains(language)
+        default: return true
+        }
+    }
 
     /// `speech-model status` lines: "<spec> ready" or "<spec> missing".
     public static func status(line: String) -> (id: String, state: SpeechModelState)? {
@@ -301,7 +314,10 @@ public struct AXResult: Codable, Equatable, Sendable {
     public var windows: [[Int]]?
     /// [width, height] of the frame these pixel coordinates belong to.
     public var frame: [Int]?
-    public init(queryID: String, app: String?, elements: [AXElementInfo], windows: [[Int]]? = nil, frame: [Int]? = nil) {
+    /// The role of the app's focused element, never its name or value.
+    public var focused: String?
+    public init(queryID: String, app: String?, elements: [AXElementInfo], windows: [[Int]]? = nil, frame: [Int]? = nil, focused: String? = nil) {
+        self.focused = focused
         query_id = queryID
         self.app = app
         self.elements = elements
@@ -713,7 +729,7 @@ public enum Freefall {
     /// listen-only tap can tell agent input from user input. Same as the Python core.
     public static let eventTag: Int64 = 0x05C7_D1FE
     public static let defaultBrainURL = "ws://127.0.0.1:8765/v1/session"
-    public static let capabilities = ["ax.query", "ax.elements", "live", "voice.out"]
+    public static let capabilities = ["ax.query", "ax.elements", "live", "voice.out", "frame.focus"]
     /// Instant commands that need no model or key (src/freefall/instant.py).
     public static let instantExamples = ["scroll down", "next tab", "zoom in", "open Safari", "again"]
 }
