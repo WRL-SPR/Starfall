@@ -1,5 +1,5 @@
 #!/bin/bash
-# Reuse a installed Freefall 0.3.1 runtime with matching bundled dependencies.
+# Reuse the Python runtime of an installed Freefall 0.3.1 or Starfall.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source_app="$1"
@@ -24,8 +24,11 @@ runtime="$dest/Contents/Resources/brain/python"
 package="$runtime/lib/python3.13/site-packages/freefall"
 test -d "$package"
 rsync -a --delete --exclude __pycache__ --exclude .DS_Store src/freefall/ "$package/"
+# The packages the brain imports, at the locked versions; needs uv, and the network when one changed.
+uv pip install --quiet --no-config --python "$runtime/bin/python3" --break-system-packages \
+    --require-hashes --no-deps --only-binary :all: -r scripts/brain-lock.txt
 # The upstream embedded runtime ships unchecked precompiled modules.
-"$runtime/bin/python3" -m compileall -f -q --invalidation-mode checked-hash "$package"
+"$runtime/bin/python3" -m compileall -f -q --invalidation-mode checked-hash "$(dirname "$package")"
 # Sign only staged bundles. The key must already exist in this user's keychain.
 identity=$(security find-certificate -c 'Starfall Local Development' -Z | awk '/SHA-1 hash:/ {print $NF;exit}')
 app/scripts/sign-starfall.sh "$dest" "$identity"

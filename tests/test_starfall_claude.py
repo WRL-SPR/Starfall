@@ -13,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 import pytest
+from mcp.client import Client
 import brain_host
 from freefall.server import claude_code
 from freefall.server.session import Session
@@ -234,6 +235,17 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(run.returncode, 1)
             for words in said:
                 self.assertIn(words, run.stdout)
+
+
+def test_a_refusal_reaches_claude_with_its_reason():
+    """The SDK keeps an exception's text to itself unless told otherwise."""
+
+    async def run():
+        async with Client(runpy.run_path(str(BRIDGE))["mcp"]) as c:
+            return await c.call_tool("act", {"command": "click 1 1"})
+
+    result = asyncio.run(run())
+    assert result.is_error and "Observe again first" in result.content[0].text
 
 
 class ByHandTests(unittest.IsolatedAsyncioTestCase):
