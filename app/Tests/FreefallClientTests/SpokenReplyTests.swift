@@ -10,19 +10,42 @@ import Testing
 @Suite struct SpokenReplyTests {
     static let reply = "I typed hello"
 
-    /// Renders `u` and returns (frames, sample rate, peak 0...1).
+    /// Resumes the waiting test once, however the render ends. Main thread only.
+    final class RenderEnd: NSObject, AVSpeechSynthesizerDelegate {
+        var done: CheckedContinuation<Void, Never>?
+
+        func finish() {
+            done?.resume()
+            done = nil
+        }
+
+        func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { finish() }
+        func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { finish() }
+    }
+
+    /// Renders `u` and returns (frames, sample rate, peak 0...1). The end is an
+    /// empty buffer or the delegate's didFinish, whichever comes first: macOS
+    /// 27.3 never sends the empty buffer. A voice that does neither is given
+    /// up on after 20 s, so it fails the test instead of hanging the suite.
+    @MainActor
     static func render(_ u: AVSpeechUtterance, to path: String?) async -> (frames: Int, rate: Double, peak: Float) {
         let synth = AVSpeechSynthesizer()
+        let end = RenderEnd()
+        synth.delegate = end  // weak: `end` is kept alive below
         var frames = 0, rate = 0.0
         var peak: Float = 0
         var file: AVAudioFile?
+        var timedOut = false
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            var finished = false
+            end.done = done
+            DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
+                timedOut = end.done != nil
+                end.finish()
+            }
             synth.write(u) { buffer in
-                guard !finished else { return }
+                guard end.done != nil else { return }
                 guard let pcm = buffer as? AVAudioPCMBuffer, pcm.frameLength > 0 else {
-                    finished = true  // an empty buffer marks the end
-                    done.resume()
+                    end.finish()
                     return
                 }
                 frames += Int(pcm.frameLength)
@@ -41,6 +64,7 @@ import Testing
                 }
             }
         }
+        if timedOut { Issue.record("the voice did not finish in 20 s") }
         return (frames, rate, peak)
     }
 
