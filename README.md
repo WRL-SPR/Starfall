@@ -183,4 +183,6 @@ Swift 빌드 결과는 실행 파일입니다. 서명된 전체 앱을 만들려
 
 ## 출처와 라이선스
 
-Starfall은 [Freefall 0.3.1](https://github.com/walidboulanouar/freefall/tree/v0.3.1)을 바탕으로 한 독립 프로젝트이며, Freefall의 공식 버전이 아닙니다. 원본의 저작권과 [MIT 라이선스](LICENSE)를 유지합니다. 설정 호환성을 위해 일부 모듈과 빌드 대상에 원래 이름이 남아 있습니다. 원본 설명은 [README-Freefall.md](README-Freefall.md)에 보관합니다.
+Starfall은 [Freefall 0.3.1](https://github.com/walidboulanouar/freefall/tree/v0.3.1)을 바탕으로 한 독립 프로젝트이며, Freefall의 공식 버전이 아닙니다. 원본의 저작권과 [MIT 라이선스](LICENSE)를 유지합니다. 설정 호환성을 위해 일부 모듈과 빌드 대상에 원래 이름이 남아 있습니다. 원본 설명은 [README-Freefall.md](README-Freefall.md)에, 원본 홈페이지는 [docs](docs/README.md)에 보관합니다.
+
+Starfall은 OpenAI, Anthropic, Google과 관련이 없는 개인 프로젝트이며, 이 회사들의 보증이나 후원을 받지 않습니다. ChatGPT, Claude, Gemini 등의 이름은 각 회사의 상표이고, 어떤 서비스에 연결되는지 알리는 데만 씁니다.
