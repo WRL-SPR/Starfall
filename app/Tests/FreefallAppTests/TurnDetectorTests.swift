@@ -11,9 +11,9 @@ struct TurnDetectorTests {
         _ = d.feed(loud); _ = d.feed(loud)
         guard case .begin(let lead) = d.feed(loud) else { Issue.record("onset"); return }
         #expect(lead.count == 19200)
-        for _ in 0..<20 { if case .append = d.feed(silent) {} else { Issue.record("early") } }
+        for _ in 0..<36 { if case .append = d.feed(silent) {} else { Issue.record("early") } }
         _ = d.feed(loud)
-        for _ in 0..<24 { _ = d.feed(silent) }
+        for _ in 0..<44 { _ = d.feed(silent) }
         if case .submit = d.feed(silent) {} else { Issue.record("endpoint") }
     }
     @Test func idleTimeout() {

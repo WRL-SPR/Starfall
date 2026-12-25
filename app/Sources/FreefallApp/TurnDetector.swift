@@ -33,6 +33,6 @@ struct TurnDetector {
             return .begin(lead)
         }
         quiet = power < max(150, noise*1.9) ? quiet + n : 0
-        return quiet >= 24000 ? .submit : .append
+        return quiet >= 43200 ? .submit : .append
     }
 }
