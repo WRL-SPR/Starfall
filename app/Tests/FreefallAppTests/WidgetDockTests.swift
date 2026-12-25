@@ -37,6 +37,15 @@ struct WidgetDockTests {
 }
 
 struct AnswerLayoutTests {
+    @Test func sentencesAndWrapping() {
+        let text = "검색했어요. 창을 열었어요. 결과는 3.14입니다."
+        #expect(AnswerLayout.lines(text, limit: 620) == ["검색했어요.", "창을 열었어요.", "결과는 3.14입니다."])
+        let long = String(repeating: "긴문장🌟", count: 25)
+        let lines = AnswerLayout.lines(long, limit: 130)
+        #expect(lines.count > 3)
+        #expect(lines.joined() == long)
+        #expect(AnswerLayout.lines("  ", limit: 620).isEmpty)
+    }
     @Test func compactAnswersOnly() {
         #expect(!AnswerLayout.shows("듣는 중"))
         #expect(!AnswerLayout.shows("내 요청"))

@@ -30,6 +30,29 @@ enum WidgetDock: String, CaseIterable {
 }
 
 enum AnswerLayout {
+    static func lines(_ text: String, limit: CGFloat) -> [String] {
+        let font = NSFont.systemFont(ofSize: 16, weight: .medium)
+        func fits(_ s: String) -> Bool { (s as NSString).size(withAttributes: [.font: font]).width <= limit }
+        var result: [String] = []
+        for paragraph in text.split(whereSeparator: { $0.isNewline }) {
+            let source = String(paragraph)
+            source.enumerateSubstrings(in: source.startIndex..<source.endIndex, options: .bySentences) { sentence, _, _, _ in
+                var line = ""
+                for word in (sentence ?? "").split(whereSeparator: { $0.isWhitespace }) {
+                    let joined = line.isEmpty ? String(word) : line + " " + word
+                    if fits(joined) { line = joined; continue }
+                    if !line.isEmpty { result.append(line); line = "" }
+                    for ch in word {
+                        if !line.isEmpty && !fits(line + String(ch)) { result.append(line); line = "" }
+                        line.append(ch)
+                    }
+                }
+                if !line.isEmpty { result.append(line) }
+            }
+        }
+        return result
+    }
+
     static func shows(_ title: String) -> Bool {
         title != "듣는 중" && title != "내 요청"
     }
@@ -144,7 +167,7 @@ final class VoiceWidget {
     private func place() {
         guard let frame = NSScreen.screens.first?.visibleFrame else { return }
         panel.setFrame(state.widgetDock.rect(in: frame, expanded: panel.editing, active: panel.nebula, horizontal: horizontal), display: true)
-        if card.isVisible, let lastAnswer { display(lastAnswer) }
+        layoutCards()
     }
     private func resize(_ frame: CGRect) {
         panel.setFrame(frame, display: true, animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
@@ -165,38 +188,85 @@ final class VoiceWidget {
         presentation.editing = true
     }
     private var subtitles: AnyCancellable?
-    private var lastAnswer: AppState.Caption?
-    private var expiry: DispatchWorkItem?
-    private let card = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                               backing: .buffered, defer: false)
+    private var cards: [NSPanel] = []
+    private var pendingLines: [String] = []
+    private var nextLine: DispatchWorkItem?
+    private var answerScreen: NSScreen?
+
+    private func layoutCards() {
+        let current = NSScreen.screens.first { $0 == answerScreen }
+        guard let frame = (current ?? panel.screen ?? NSScreen.main)?.visibleFrame, !cards.isEmpty else { return }
+        let width = cards.map { $0.frame.width }.max() ?? 0
+        let block = AnswerLayout.rect(frame: frame, point: nil, widget: panel.frame,
+                                      size: CGSize(width: width, height: CGFloat(cards.count) * 42))
+        for (i, card) in cards.reversed().enumerated() {
+            let origin = CGPoint(x: (block.midX - card.frame.width / 2).rounded(), y: block.minY + CGFloat(i) * 42)
+            if card.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0.2
+                    card.animator().setFrameOrigin(origin)
+                }
+            } else { card.setFrameOrigin(origin) }
+        }
+    }
 
     private func display(_ caption: AppState.Caption?) {
         guard let caption, AnswerLayout.shows(caption.title) else { return }
-        let message = caption.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !message.isEmpty else { return }
-        expiry?.cancel()
-        lastAnswer = caption
         let point = caption.point.map { CGPoint(x: $0.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - $0.y) }
-        let screen = point.flatMap { p in NSScreen.screens.first { $0.frame.contains(p) } }
-        guard let frame = (screen ?? panel.screen ?? NSScreen.main)?.visibleFrame else { return }
-        let view = NSHostingView(rootView: HStack(spacing: 6) {
-            if caption.title == "오류" || caption.title == "작업 중단" {
-                Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
-            }
-            Text(verbatim: message).font(.system(size: 13, weight: .medium))
-                .multilineTextAlignment(.center).lineLimit(2).truncationMode(.tail)
-                .fixedSize(horizontal: false, vertical: true)
-        }.padding(.horizontal, 12).padding(.vertical, 6)
-         .frame(maxWidth: min(360, frame.width - 32))
-         .fixedSize(horizontal: true, vertical: true)
-         .modifier(CaptionGlass()).padding(4))
+        answerScreen = point.flatMap { p in NSScreen.screens.first { $0.frame.contains(p) } } ?? panel.screen ?? NSScreen.main
+        guard let frame = answerScreen?.visibleFrame else { return }
+        let lines = AnswerLayout.lines(caption.text, limit: min(620, frame.width - 100))
+        guard !lines.isEmpty else { return }
+        pendingLines.append(contentsOf: lines)
+        if nextLine == nil { presentNext() }
+    }
+
+    private func presentNext() {
+        nextLine = nil
+        guard !pendingLines.isEmpty else { return }
+        let message = pendingLines.removeFirst()
+        let card = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                           backing: .buffered, defer: false)
+        card.backgroundColor = .clear
+        card.isOpaque = false
+        card.level = .floating
+        card.isReleasedWhenClosed = false
+        card.hidesOnDeactivate = false
+        card.sharingType = .none
+        card.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        let view = NSHostingView(rootView: HStack(spacing: 8) {
+            Text(verbatim: message).font(.system(size: 16, weight: .medium)).lineLimit(1).fixedSize()
+            Button { [weak self, weak card] in
+                guard let self, let card else { return }
+                if NSEvent.modifierFlags.contains(.option) {
+                    self.nextLine?.cancel()
+                    self.nextLine = nil
+                    self.pendingLines.removeAll()
+                    self.cards.forEach { $0.orderOut(nil) }
+                    self.cards.removeAll()
+                } else {
+                    card.orderOut(nil)
+                    self.cards.removeAll { $0 === card }
+                    self.layoutCards()
+                }
+            } label: {
+                Image(systemName: "xmark.circle.fill").font(.system(size: 15))
+                    .foregroundStyle(.secondary).frame(width: 25, height: 28).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel(sfText("Dismiss"))
+             .help(sfText("Dismiss") + " · ⌥ " + sfText("Dismiss all"))
+        }.padding(.leading, 14).padding(.trailing, 5).frame(height: 36)
+         .modifier(CaptionGlass()).padding(3))
         card.contentView = view
-        card.setFrame(AnswerLayout.rect(frame: frame, point: nil, widget: panel.frame,
-                                        size: view.fittingSize), display: true)
+        card.setContentSize(view.fittingSize)
+        cards.append(card)
+        if cards.count > 3 { cards.removeFirst().orderOut(nil) }
+        layoutCards()
         card.orderFrontRegardless()
-        let hide = DispatchWorkItem { [weak self] in self?.card.orderOut(nil) }
-        expiry = hide
-        DispatchQueue.main.asyncAfter(deadline: .now() + min(7, 3 + Double(message.count)/16), execute: hide)
+        if !pendingLines.isEmpty {
+            let item = DispatchWorkItem { [weak self] in self?.presentNext() }
+            nextLine = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + min(4, max(1.65, Double(message.count)/12)), execute: item)
+        }
     }
 
     init(_ state: AppState) {
@@ -267,14 +337,6 @@ final class VoiceWidget {
         let host = NSHostingView(rootView: bar)
         host.sizingOptions = []
         panel.contentView = host
-        card.backgroundColor = .clear
-        card.isOpaque = false
-        card.level = .floating
-        card.isReleasedWhenClosed = false
-        card.ignoresMouseEvents = true
-        card.hidesOnDeactivate = false
-        card.sharingType = .none
-        card.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         subtitles = state.$subtitle.receive(on: DispatchQueue.main).sink { [weak self] in self?.display($0) }
         place()
         updateVisibility()
