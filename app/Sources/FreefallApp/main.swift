@@ -470,23 +470,25 @@ enum AppWindows {
     }
 }
 
-/// Menu-bar icon: template outline, with an orange dot during tasks or microphone capture.
+/// Use a system-tinted star at rest and the nebula palette during activity.
 enum StatusIcon {
     static func image(running: Bool) -> NSImage {
         let size = NSSize(width: 18, height: 18)
         let img = NSImage(size: size, flipped: true) { _ in
-            let body = DropShape().path(in: CGRect(x: 0, y: 0, width: 18, height: 18))
-            let star = StarfallSpark().path(in: CGRect(x: 7.5, y: 7.1, width: 7, height: 9))
             guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
-            ctx.addPath(body.cgPath)
-            ctx.addPath(star.cgPath)
-            ctx.setFillColor((running ? NSColor.systemIndigo : NSColor.black).cgColor)
-            ctx.fillPath(using: .evenOdd)
-            if running {
-                ctx.addPath(star.cgPath)
-                ctx.setFillColor(NSColor.white.cgColor)
-                ctx.fillPath()
+            ctx.saveGState()
+            defer { ctx.restoreGState() }
+            let star = StarfallSpark().path(in: CGRect(x: 1.5, y: 0.5, width: 15, height: 17))
+            if running, let glow = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                    colors: [NSColor.systemCyan.cgColor, NSColor.systemIndigo.cgColor,
+                             NSColor.systemIndigo.withAlphaComponent(0).cgColor] as CFArray,
+                    locations: [0, 0.55, 1]) {
+                ctx.drawRadialGradient(glow, startCenter: CGPoint(x: 9, y: 9), startRadius: 0,
+                                       endCenter: CGPoint(x: 9, y: 9), endRadius: 9, options: [])
             }
+            ctx.addPath(star.cgPath)
+            ctx.setFillColor((running ? NSColor.white : NSColor.black).cgColor)
+            ctx.fillPath()
             return true
         }
         img.isTemplate = !running

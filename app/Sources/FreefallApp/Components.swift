@@ -5,12 +5,14 @@ import SwiftUI
 typealias P = Theme.Palette
 typealias T = Theme.Typography
 
-/// The Drop as a brand mark.
+/// Starfall brand mark for compact app surfaces.
 struct DropMark: View {
     var size: CGFloat = 16
     var body: some View {
-        DropShape().fill(Theme.Gradient.body(for: .idle))
-            .overlay(DropShape().stroke(.white.opacity(0.9), lineWidth: 1))
+        StarfallSpark().fill(.white)
+            .frame(width: size * 0.69, height: size * 0.87)
+            .background(RadialGradient(colors: [.cyan, .indigo, .clear], center: .center,
+                                       startRadius: 0, endRadius: size * 0.5).frame(width: size, height: size))
             .frame(width: size, height: size)
             .accessibilityHidden(true)
     }
