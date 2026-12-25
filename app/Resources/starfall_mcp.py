@@ -5,11 +5,11 @@ import json
 import time
 import os
 
+from freefall.mcp import Tools
 from freefall.server import socket_path
-from mcp.server.fastmcp import FastMCP
 from mcp.types import ImageContent, TextContent
 
-mcp = FastMCP("Starfall")
+mcp = Tools("Starfall")
 last = None
 # Set when Starfall itself runs Claude Code without a window for one request
 # (server/claude_code.py): `act` then takes several steps and returns the new
@@ -49,7 +49,7 @@ def shown(frame):
     controls = [*filter(None, [frame.pop("shortcuts", None)]), *(frame.pop("controls", None) or [])]
     return [
         TextContent(type="text", text="\n".join([json.dumps(frame, ensure_ascii=False), *controls])),
-        ImageContent(type="image", data=image, mimeType="image/jpeg"),
+        ImageContent(type="image", data=image, mime_type="image/jpeg"),
     ]
 
 
