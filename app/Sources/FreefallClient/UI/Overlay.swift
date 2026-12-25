@@ -151,7 +151,7 @@ struct OverlayRootView: View {
                     .allowsHitTesting(false)
             }
             if model.visible && onThisScreen {
-                BuddyView(state: model.state, micLevel: model.micLevel, time: pose.time, breath: pose.breath,
+                BuddyView(state: .working, micLevel: 0, time: pose.time, breath: 0,
                           burst: model.burstStart.map { pose.time - $0 })
                     .scaleEffect(1.22 * pose.scale, anchor: UnitPoint(x: 3.0 / 28, y: 3.0 / 28))
                     .rotationEffect(.degrees(pose.tilt * 0.35), anchor: UnitPoint(x: 3.0 / 28, y: 3.0 / 28))
@@ -267,8 +267,6 @@ struct PillContent: View {
                 ConfirmPill(summary: c.summary, remaining: c.remaining(at: time), total: c.total, hovering: c.hoverStart != nil,
                             onApprove: { model.answerConfirm(true, source: $0) }, onCancel: { model.answerConfirm(false) })
                     .onHover { model.hoverConfirm($0) }
-            } else if model.state != .idle && !model.labelText.isEmpty {
-                LabelPill(state: model.state, text: model.labelText, time: time, onStop: { model.onStop?() })
             }
         }
         .animation(Theme.Motion.snappy, value: model.state)

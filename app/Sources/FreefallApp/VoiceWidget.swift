@@ -156,9 +156,10 @@ final class VoiceWidget {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] listening, phase, confirming, live in
                 guard let self else { return }
-                let busy = phase == .thinking || phase == .working || (self.state.conversation && !listening)
+                let busy = phase == .thinking || phase == .working || phase == .paused || phase == .waiting || (self.state.conversation && !listening)
                 let title = confirming ? "승인 대기" : live ? "Live" : listening ? "듣는 중" :
-                    busy ? "처리 중" : phase == .error ? "다시 시도" : "음성 명령"
+                    phase == .thinking ? "생각 중" : phase == .working ? "작업 중" :
+                    phase == .paused ? "일시 정지" : phase == .waiting ? "입력 대기" : busy ? "처리 중" : phase == .error ? "다시 시도" : "음성 명령"
                 let icon = confirming ? "hand.raised.fill" : listening || live ? "waveform" :
                     busy ? "stop.fill" : "mic.fill"
                 self.presentation.icon = icon
@@ -266,17 +267,35 @@ private struct ListeningStar: View {
     @ObservedObject var model: BuddyModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        BuddyView(state: .listening, micLevel: model.micLevel * 0.53)
-            .scaleEffect(reduceMotion ? 1.1 : 1.06 + 0.16 * model.micLevel)
-            .shadow(color: .cyan.opacity(0.18 + model.micLevel * 0.55), radius: 5)
-            .offset(x: -1, y: -1)
+        let energy = min(1, max(0, model.micLevel))
+        let motion = reduceMotion ? 0 : energy
+        ZStack {
+            // The star stays centred as the translucent wake stretches upwards.
+            ForEach(0..<3, id: \.self) { i in
+                let side = Double(i - 1)
+                let length = (i == 1 ? 40.0 : 29.0) + motion * 5
+                Capsule()
+                    .fill(LinearGradient(colors: [.clear, i == 0 ? .cyan : .indigo, .blue.opacity(0.45)],
+                                         startPoint: .top, endPoint: .bottom))
+                    .frame(width: i == 1 ? 16 : 7, height: length)
+                    .blur(radius: 2)
+                    .opacity(0.62 + energy * 0.3)
+                    .offset(x: side * 9, y: 10 - length / 2)
+            }.rotationEffect(.degrees(28))
+            Circle().fill(RadialGradient(colors: [.indigo, .blue.opacity(0.74), .cyan.opacity(0)],
+                                         center: .center, startRadius: 3, endRadius: 16))
+                .frame(width: 32, height: 32)
+            StarfallSpark().fill(.white).frame(width: 19, height: 25)
+                .scaleEffect(1 + motion * 0.22)
+                .shadow(color: .white.opacity(0.45 + energy * 0.55), radius: 2)
+        }.frame(width: 38, height: 44).accessibilityHidden(true)
     }
 }
 
 private struct BarGlass: ViewModifier {
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
-            content.glassEffect(.regular.interactive(), in: Capsule())
+            content.background(.black.opacity(0.13), in: Capsule()).glassEffect(.clear.interactive(), in: Capsule())
                 .overlay(Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.62), .white.opacity(0.08), .white.opacity(0.32)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.8))
         } else { content.background(.regularMaterial, in: Capsule()) }
     }
