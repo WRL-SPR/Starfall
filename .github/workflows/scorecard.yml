@@ -1,13 +1,9 @@
-# OpenSSF Scorecard: weekly and on every push to starfall, results to code
-# scanning. Never runs on pull requests.
+# OpenSSF Scorecard, started by hand (see ci.yml), results to code scanning.
 name: Scorecard
 
+# Private repositories pay for Actions minutes. Once this one is public, add back:
+# push to starfall, schedule (cron "41 5 * * 2"), branch_protection_rule.
 on:
-  push:
-    branches: [starfall]
-  schedule:
-    - cron: "41 5 * * 2"
-  branch_protection_rule:
   workflow_dispatch:
 
 # Scorecard's result signing allows nothing at the top level but permissions.
