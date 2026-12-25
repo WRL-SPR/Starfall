@@ -221,8 +221,15 @@ final class VoiceWidget {
         nextLine = nil
         guard !pendingLines.isEmpty else { return }
         let message = pendingLines.removeFirst()
-        let card = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+        // Reuse the oldest panel so window removal animations cannot leave a fourth row.
+        let card: NSPanel
+        if cards.count == 3 {
+            card = cards.removeFirst()
+        } else {
+            card = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                            backing: .buffered, defer: false)
+            card.animationBehavior = .none
+        }
         card.backgroundColor = .clear
         card.isOpaque = false
         card.level = .floating
@@ -255,7 +262,6 @@ final class VoiceWidget {
         card.contentView = view
         card.setContentSize(view.fittingSize)
         cards.append(card)
-        if cards.count > 3 { cards.removeFirst().orderOut(nil) }
         layoutCards()
         card.orderFrontRegardless()
         if !pendingLines.isEmpty {
