@@ -14,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 import pytest
+import brain_host
 from freefall.server import claude_code
 from freefall.server.session import Session
 
@@ -406,6 +407,48 @@ class ReuseTests(unittest.IsolatedAsyncioTestCase):
                 self.app.widget_request.expires = 0
                 self.assertEqual(await check("t"), 2)
 
+    @unittest.skipUnless(shutil.which("zsh"), "the launcher is a zsh script")
+    async def test_a_terminal_that_cannot_start_claude_ends_the_request(self):
+        """Not installed or not signed in: the widget says so at once instead of waiting for minutes."""
+        from freefall.server import Hub
+
+        with tempfile.TemporaryDirectory(dir="/tmp") as home:
+            Path(home, ".freefall").mkdir(mode=0o700)
+            py = Path(home, "res/brain/python/bin/python3")
+            py.parent.mkdir(parents=True)
+            py.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+            py.chmod(0o700)
+            script = shutil.copy(BRIDGE.with_name("Starfall-Claude.command"), Path(home, "res"))
+            hub = SimpleNamespace(sessions={self.app}, _control_tasks=set())
+            server = await asyncio.start_unix_server(
+                lambda r, w: Hub.control(hub, r, w), str(Path(home, ".freefall/control-8765.sock"))
+            )
+
+            async def refused(text):
+                ticket = str(uuid.uuid4()).upper()
+                await self.app.queue_widget(ticket, text)
+                self.app.emit.reset_mock()
+                run = await asyncio.create_subprocess_exec(
+                    "zsh", "-f", script, ticket, env={"HOME": home, "PATH": "/usr/bin:/bin"},
+                    stdout=asyncio.subprocess.PIPE,
+                )
+                said = (await run.communicate())[0].decode()
+                self.assertEqual(run.returncode, 1)
+                self.assertIsNone(self.app.widget_request)
+                told = self.app.emit.await_args.kwargs
+                self.assertEqual(told["role"], "answer:" + ticket)
+                self.assertIn(told["text"], said)
+                return told["text"]
+
+            async with server:
+                self.assertIn("설치되어 있지 않습니다", await refused("메모 열어 줘"))
+                self.assertIn("not installed", await refused("Open Notes"))
+                cli = Path(home, ".local/bin/claude")
+                cli.parent.mkdir(parents=True)
+                cli.write_text("#!/bin/sh\necho '{\"loggedIn\": false}'\nexit 1\n")
+                cli.chmod(0o700)
+                self.assertIn("로그인한 뒤", await refused("메모 열어 줘"))
+
     async def test_stop_during_hand_off(self):
         waiting = asyncio.create_task(self.app.call("widget_wait", listener="a"))
         await asyncio.sleep(0)
@@ -478,7 +521,7 @@ class BackgroundTests(unittest.IsolatedAsyncioTestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    async def run_request(self, work):
+    async def run_request(self, work, text="request"):
         """Queue a request whose Claude Code does `work(call)`; returns the ticket."""
         ticket = str(uuid.uuid4()).upper()
         self.told = getattr(self, "told", [])
@@ -496,7 +539,7 @@ class BackgroundTests(unittest.IsolatedAsyncioTestCase):
             yield Run()
 
         with patch.object(self.app.claude, "running", running):
-            await self.app.queue_widget(ticket, "request")
+            await self.app.queue_widget(ticket, text)
             await asyncio.wait([self.app.widget_run])
         return ticket
 
@@ -747,6 +790,70 @@ class BackgroundTests(unittest.IsolatedAsyncioTestCase):
         await self.run_request(work)
         self.assertIn("limit reached", self.widget()[0][1])
         self.assertIsNone(self.app.widget_request)
+
+    async def test_a_timeout_says_so_in_the_language_of_the_request(self):
+        async def work(call):
+            raise TimeoutError
+
+        for text, said in (("메모 열어 줘", "Claude가 5분 안에 끝내지 못해 멈췄습니다."),
+                           ("Open Notes", "Claude did not finish within 5 minutes, so it was stopped.")):
+            self.events.clear()
+            ticket = await self.run_request(work, text)
+            self.assertEqual(self.widget(), [("answer:" + ticket, said)])
+
+    async def test_only_its_own_lines_run_without_asking(self):
+        from freefall.safety.gate import Verdict
+        from freefall.server.dispatch import LEFT_TO_USER, SENT_ONCE, WireGate
+
+        self.reply = False
+        mac = pytest.MonkeyPatch()
+        self.addCleanup(mac.undo)
+        brain_host.as_brain_host(mac, "macos")
+        gate, cmd = WireGate(self.app, None), SimpleNamespace(verb="click", raw="click 1 2", args={})
+        self.app.cmd_id = "c_1"
+
+        async def work(call):
+            self.assertTrue(self.app.claude_acting())
+            # Another MCP client acts while Claude thinks: the user is asked.
+            self.assertFalse(await gate.ask(cmd, Verdict("confirm", "risk 0.9")))
+            self.assertEqual(len(self.asked()), 1)
+
+            async def step(reason, force):
+                async def raw(lines):
+                    self.ran = await gate.ask(cmd, Verdict("confirm", reason, force=force))
+                    if not self.ran:
+                        raise RuntimeError(self.app.claude_left)
+
+                brain = SimpleNamespace(raw=raw, timings=[], elements=None)
+                with patch.object(self.app, "brain", return_value=brain):
+                    return await call("starfall_steps", session=self.app.id, size=[4, 4], lines=["click 1 2"])
+
+            await call("starfall_observe")
+            await step("risk 0.9", False)
+            self.assertTrue(self.ran)
+            for reason, why in (("always asks: payment: Pay", LEFT_TO_USER), ("sends again: x", SENT_ONCE)):
+                with self.assertRaisesRegex(RuntimeError, why):
+                    await step(reason, True)
+                self.assertFalse(self.app.claude_stepping)
+            self.assertEqual(len(self.asked()), 1)
+            return "끝"
+
+        ticket = await self.run_request(work)
+        self.assertEqual(self.widget(), [("answer:" + ticket, "끝")])
+
+    async def test_clearing_memory_forgets_the_conversation(self):
+        async def clears(call):
+            await self.app.receive(json.dumps({"type": "memory.set", "data": {"text": ""}}))
+            return "끝"
+
+        async def work(call):
+            return "끝"
+
+        await self.run_request(work)
+        await self.run_request(clears)  # also while a request runs
+        ticket = await self.run_request(work)
+        self.assertEqual(self.told[-1], "request")
+        self.assertEqual(self.widget()[-1], ("answer:" + ticket, "끝"))
 
     async def test_not_signed_in_opens_the_terminal(self):
         with patch("freefall.server.claude_code.ready", AsyncMock(return_value=None)):

@@ -24,7 +24,7 @@ final class SpeechModels: ObservableObject {
     }
 
     init(preview: SpeechInstall? = nil) {
-        if let preview { flow = preview }
+        if let preview { (flow, apple) = (preview, .ready) }
     }
 
     @MainActor func lookForApple(_ locale: Locale) async { apple = await AppleSpeech.state(locale) }
@@ -177,11 +177,11 @@ struct SpeechRecognitionSection: View {
         return HStack(spacing: 10) {
             Button { state.speechModel = id } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: used ? "checkmark.circle.fill" : "circle").foregroundStyle(used ? P.canopy : P.ink3)
+                    Image(systemName: used ? "checkmark.circle.fill" : "circle").foregroundStyle(used ? P.canopy : P.ink2)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
                             Text(name).foregroundStyle(P.ink)
-                            if let size { Text(size).font(T.caption).foregroundStyle(P.ink3) }
+                            if let size { Text(size).font(T.caption).foregroundStyle(P.ink2) }
                         }
                         Text(note).font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
                     }
@@ -192,7 +192,7 @@ struct SpeechRecognitionSection: View {
             .buttonStyle(.plain)
             .disabled(!ready)
             .accessibilityAddTraits(used ? .isSelected : [])
-            if used { Text(sfText(ready ? "In use" : "In use, not ready")).font(T.caption).foregroundStyle(ready ? P.landed : P.cutaway) }
+            if used { Text(sfText(ready ? "In use" : "In use, not ready")).font(T.caption).foregroundStyle(ready ? P.landedText : P.cutawayText) }
             action()
         }
     }
@@ -219,8 +219,8 @@ struct SpeechRecognitionSection: View {
                     .disabled(models.working != nil)
                 }
             }
-            if case .failed(let why) = now { Text(why).font(T.callout).foregroundStyle(.red) }
-            if let why = models.removalErrors[m.id] { Text(why).font(T.callout).foregroundStyle(.red) }
+            if case .failed(let why) = now { Text(why).font(T.callout).foregroundStyle(P.cutawayText) }
+            if let why = models.removalErrors[m.id] { Text(why).font(T.callout).foregroundStyle(P.cutawayText) }
         }
     }
 }

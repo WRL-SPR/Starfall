@@ -45,6 +45,25 @@ struct BrainReportedRecipientsTests {
         #expect(state.consent.covers(["OpenAI"]))
     }
 
+    /// Turning Claude on sends the screen to Anthropic: every line says so, and
+    /// the first request shows who receives it instead of going out.
+    @Test func claudeNamesAnthropicAndAsksOnce() {
+        let state = onboardingState()
+        let before = state.claudeWidget
+        defer { state.claudeWidget = before }
+        state.claudeWidget = false
+        state.provider = "Local"
+        state.consent = Disclosure.Consent(accepted: Set(state.shownRecipients))
+        var disclosed = 0
+        state.showDisclosure = { disclosed += 1 }
+        state.claudeWidget = true
+        #expect(state.sendingText.contains("Anthropic") && state.disclosureText.contains("Anthropic"))
+        state.ask("open Notes")
+        #expect(disclosed == 1 && state.claudeTicket == nil)
+        state.consent.accept(state.shownRecipients)
+        #expect(state.disclosureAccepted)
+    }
+
     @Test func speechToTextAloneIsNamed() {
         let (state, _, _) = connected(SessionCreated(
             session: "s-stt", provider: "ollama:qwen2.5vl:7b", decider: "local",

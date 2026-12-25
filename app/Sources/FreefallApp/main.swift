@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let state = AppState.shared
     var statusItem: NSStatusItem?
     private var voiceWidget: VoiceWidget?
+    private var settingsObserver: AnyCancellable?
     let popover = NSPopover()
     var windows: [String: NSWindow] = [:]
     var hotkey: Hotkey?
@@ -47,7 +48,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         updateItem.target = updates
         updateItem.action = #selector(UpdateController.menuAction)
         updateItem.menu?.removeItem(updateItem)
-        appMenu.addItem(updateItem)
+        if UpdateController.offered {
+            appMenu.addItem(updateItem)
+            appMenu.addItem(.separator())
+        }
+        let settings = NSMenuItem(title: sfText("Settings…"), action: #selector(openSettingsWindow), keyEquivalent: ",")
+        settings.target = self
+        appMenu.addItem(settings)
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: sfText("Quit Starfall"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
@@ -95,7 +102,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         state.overlay.model.visible = state.showBuddy
         state.overlay.model.followPointer = state.followCursor
         state.overlay.show()
-        if state.onboarded { voiceWidget = VoiceWidget(state) }
+        showVoiceWidget()
+        settingsObserver = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .debounce(for: .seconds(2), scheduler: DispatchQueue.main)
+            .sink { _ in Self.copySettings() }
+        Self.copySettings()
         indicatorObserver = state.$status.combineLatest(state.$live, state.$captureMode, state.$privateApp)
             .combineLatest(state.$label, state.$listening)
             .sink { [weak self] _ in
@@ -114,6 +125,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         state.runOnboarding = { [weak self] in self?.rerunOnboarding() }
         state.shortcutsChanged = { [weak self] in self?.registerShortcuts() }
+        ShortcutRecorder.pause = { [weak self] on in
+            guard on else { self?.registerShortcuts(); return }
+            self?.hotkey = nil
+            self?.stopHotkey = nil
+            self?.openHotkey = nil
+        }
         registerShortcuts()
         state.recordStatus()  // what `freefall-client doctor` reports for this app, not for a terminal
         // Look for a signed-in Codex CLI up front, so a user on the Demo model
@@ -131,6 +148,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 self.state.connect()
             }
         }
+    }
+
+    private func showVoiceWidget() {
+        if state.onboarded, voiceWidget == nil { voiceWidget = VoiceWidget(state) }
+    }
+
+    private static func copySettings() {
+        if let id = Bundle.main.bundleIdentifier { SettingsCopy.save(.standard, domain: id) }
     }
 
     /// Settings > General > Run onboarding again: a fresh flow from the welcome.
@@ -327,7 +352,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         state.openShortcutNote = openProblem
         let held = systemHolds(talk)
         state.shortcutNote = !taken.isEmpty
-            ? "\(taken.joined(separator: " and ")) is already used by another app. Pick another shortcut."
+            ? "\(taken.joined(separator: ", ")) is already used by another app. Pick another shortcut."
             : (held ? SystemShortcuts.note(talk) : nil)
     }
 
@@ -350,6 +375,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func applicationWillTerminate(_ n: Notification) {
+        Self.copySettings()
         state.session?.close()
         state.cancelChatGPTSignIn?()  // a `codex login` still waiting stops with the app
         state.brain.stop()  // only stops a brain this app started
@@ -368,8 +394,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         b.title = ""
         b.imagePosition = .imageOnly
         if state.status == .connected {
-            b.toolTip = "\(state.sendingText). " + String(format: sfText("Press %@ to talk, press it again to stop."), state.companion.talk.display)
-            b.setAccessibilityLabel("Starfall\(word). \(state.sendingText)")
+            b.toolTip = "\(sfMessage(state.sendingText)). " + String(format: sfText("Press %@ to talk, press it again to stop."), state.companion.talk.display)
+            b.setAccessibilityLabel("Starfall\(word). \(sfMessage(state.sendingText))")
         } else {
             b.toolTip = "Starfall. " + String(format: sfText("Press %@ to talk, press it again to stop."), state.companion.talk.display)
             b.setAccessibilityLabel("Starfall\(word)")
@@ -411,7 +437,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func statusMenu() -> NSMenu {
         let m = NSMenu()
         m.autoenablesItems = false
-        if let u = updates {
+        if UpdateController.offered, let u = updates {
             let check = NSMenuItem(title: sfText(u.menuTitle), action: #selector(UpdateController.menuAction), keyEquivalent: "")
             check.target = u
             check.isEnabled = u.menuEnabled
@@ -455,6 +481,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         let w = AppWindows.make(name, state: state) { [weak self] in
             self?.windows[name]?.close()
+            self?.showVoiceWidget()  // the first setup just finished
             if name != "disclosure" { self?.state.connect() }  // accepting connects by itself
         }
         w.isReleasedWhenClosed = false
@@ -587,6 +614,7 @@ if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
 } else if let i = argv.firstIndex(of: "--self-test"), i + 1 < argv.count {
     SelfTest.run(outDir: argv[i + 1])
 } else {
+    if let id = Bundle.main.bundleIdentifier { SettingsCopy.restore(.standard, domain: id) }  // before anything reads them
     let delegate = AppDelegate()
     app.delegate = delegate
     app.setActivationPolicy(.accessory)

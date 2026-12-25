@@ -369,8 +369,8 @@ private func heard(_ role: String, _ text: String) -> LiveTranscript {
 
 @MainActor private func claudeConversation(_ mic: FakeMic) throws -> (AppState, ClientSession) {
     let state = watchState(mic, speechModel: "whisper:turbo")
-    state.consent = Disclosure.Consent(accepted: Set(state.recipients(includeLive: true)))
     state.claudeWidget = true
+    state.consent = Disclosure.Consent(accepted: Set(state.recipients(includeLive: true)))
     UserDefaults.standard.removeObject(forKey: "starfall.claudeWidget")  // other tests start without it
     let session = try #require(state.session)
     try #require(state.effectiveMode == .background)

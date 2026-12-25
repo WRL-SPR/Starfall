@@ -15,7 +15,7 @@ from freefall.elements import parse_table
 from freefall.open_links import link_error
 from freefall.providers import chatgpt
 from freefall.safety.gate import Verdict
-from freefall.server.dispatch import LEFT_TO_USER_KO, SENT_ONCE, TAB_UNREAD, WireGate
+from freefall.server.dispatch import LEFT_TO_USER_SAID, SENT_ONCE_SAID, TAB_UNREAD, WireGate
 from freefall.server.session import APP_TURNS, Session
 
 
@@ -45,19 +45,22 @@ def test_codex_inside_the_chatgpt_app_is_looked_for_last():
     [
         ("multiline text presses Return", True, True, None),  # forced only because the field was not read
         ("target is button \"Delete\"", False, True, None),
-        ('always asks: payment: button "Pay"', True, False, LEFT_TO_USER_KO),
-        ('always asks: payment: button "Pay"; sends again: x', True, False, LEFT_TO_USER_KO),
-        ("sends again: a message was already sent in turn 1 of this task", True, False, SENT_ONCE),
+        ('always asks: payment: button "Pay"', True, False, LEFT_TO_USER_SAID),
+        ('always asks: payment: button "Pay"; sends again: x', True, False, LEFT_TO_USER_SAID),
+        ("sends again: a message was already sent in turn 1 of this task", True, False, SENT_ONCE_SAID),
     ],
 )
-def test_chatgpt_requests_never_ask(reason, force, runs, said):
+@pytest.mark.parametrize("request_text, language", [("메일 보내 줘", 0), ("Send the mail", 1)])
+def test_chatgpt_requests_never_ask(reason, force, runs, said, request_text, language):
     s = session()
+    s.current = s.tasks.add(request_text, activate=True).id
+    s.user_tasks = {s.current}
     assert s.chatgpt_acting()
     gate = WireGate(s, None)
     ok = asyncio.run(gate.ask(SimpleNamespace(verb="type", raw="x"), Verdict("confirm", reason, force=force)))
     assert ok is runs
     s.request.assert_not_awaited()
-    assert [c.kwargs["text"] for c in s.emit.await_args_list if c.args[0] == "say"] == ([said] if said else [])
+    assert [c.kwargs["text"] for c in s.emit.await_args_list if c.args[0] == "say"] == ([said[language]] if said else [])
 
 
 def test_other_requests_still_ask():

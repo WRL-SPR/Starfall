@@ -342,19 +342,18 @@ struct ChatGPTSignInControls: View {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text(sfText("Finish signing in on the ChatGPT page in your browser.")).font(T.callout).foregroundStyle(P.ink2)
-                    Button(sfText("Cancel")) { state.cancelChatGPTSignIn?() }.buttonStyle(LinkButton())
+                    Button(sfText("Cancel")) { state.cancelChatGPTSignIn?() }
                 }
                 if let page {
                     Button(sfText("No page opened? Open the sign-in page")) { NSWorkspace.shared.open(page) }
-                        .buttonStyle(LinkButton())
                 }
             }
         case .failed(let why):
             HStack(spacing: 8) {
-                Text(sfText(why)).font(T.callout).foregroundStyle(P.cutaway).fixedSize(horizontal: false, vertical: true)
+                Text(sfText(why)).font(T.callout).foregroundStyle(P.cutawayText).fixedSize(horizontal: false, vertical: true)
                 if state.chatgptSignIn != .missing {
-                    Button(sfText("Try again")) { state.signInToChatGPT() }.buttonStyle(LinkButton())
-                    Button(sfText("Use another account")) { state.signInToChatGPT(another: true) }.buttonStyle(LinkButton())
+                    Button(sfText("Try again")) { state.signInToChatGPT() }
+                    Button(sfText("Use another account")) { state.signInToChatGPT(another: true) }
                 }
             }
         case .idle:

@@ -3,6 +3,7 @@
 import base64
 import math
 import os
+import re
 import uuid
 from contextlib import suppress
 from io import BytesIO
@@ -119,25 +120,38 @@ def _reported_name(name: str) -> str:
     return _unside(normalize_key(k) or k)
 
 
-def claude_acting(session) -> bool:
-    """Whether the lines come from a background Claude Code request."""
-    acting = getattr(session, "claude_acting", None)
-    return acting is not None and acting()
+def claude_stepping(session) -> bool:
+    """Whether the line comes from a background Claude Code request. One may be
+    waiting while another client (MCP) acts: that client's lines still ask."""
+    return getattr(session, "claude_stepping", False)
+
+
+def in_language_of(request: str, korean: str, english: str) -> str:
+    """What Starfall itself tells the user, in the language they asked in."""
+    return korean if re.search("[가-힣]", request) else english
 
 
 def never_asks(session) -> bool:
     """Whether the lines come from a request that shows no approval prompt: a
     background Claude Code request, or the user's own with the ChatGPT plan."""
     unasked = getattr(session, "chatgpt_acting", None)
-    return claude_acting(session) or (unasked is not None and unasked())
+    return claude_stepping(session) or (unasked is not None and unasked())
 
 
 # Such a request never asks (the user's choice): what only
 # "could not tell" runs, and a payment, a signature or a password is not
 # carried out but left to the user, who reads so in the answer.
 CANNOT_TELL = ("the focused element is unknown", "the element table", "no usable risk score", TAB_UNREAD, BREAK_UNREAD)
-LEFT_TO_USER_KO = "결제, 서명, 비밀번호 입력은 Starfall이 하지 않습니다. 이 단계는 직접 해 주세요."
-SENT_ONCE = "이미 보낸 것 같아 다시 보내지 않았습니다. 화면을 확인해 주세요."
+LEFT_TO_USER_SAID = (
+    "결제, 서명, 비밀번호 입력은 Starfall이 하지 않습니다. 이 단계는 직접 해 주세요.",
+    "Starfall does not pay, sign or enter passwords. Please do this step yourself.",
+)
+SENT_ONCE_SAID = (
+    "이미 보낸 것 같아 다시 보내지 않았습니다. 화면을 확인해 주세요.",
+    "This looks already sent, so it was not sent again. Please check the screen.",
+)
+# The same for Claude, which tells the user in its answer.
+SENT_ONCE = "A message was already sent, so this was not sent again. Check the screen, and say so in the answer"
 LEFT_TO_USER = "Starfall does not pay, sign or enter passwords. Leave this step to the user and say so in the answer"
 
 
@@ -194,11 +208,14 @@ class WireGate(SafetyGate):
             resend = Brain._resends(verdict)
             # Forced also marks a line whose field could not be read: that is
             # "could not tell", not a payment, a signature or a password.
-            left = verdict.force and (resend or verdict.reason.startswith("always asks: "))
+            always = verdict.reason.startswith("always asks: ")
+            left = verdict.force and (resend or always)
             s.claude_log("unasked", kind=cmd.verb, ran=not left)
-            s.claude_left = left
-            if left and not claude_acting(s):  # the task ends here: say why
-                await s.emit("say", text=LEFT_TO_USER_KO if verdict.reason.startswith("always asks: ") else SENT_ONCE)
+            s.claude_left = (LEFT_TO_USER if always else SENT_ONCE) if left else ""
+            if left and not claude_stepping(s):  # the task ends here: say why
+                task = s.tasks.get(s.current)
+                said = LEFT_TO_USER_SAID if always else SENT_ONCE_SAID
+                await s.emit("say", text=in_language_of(task.title if task else "", *said))
             return not left
         key = uuid.uuid4().hex
         await s.label("Waiting for you")
