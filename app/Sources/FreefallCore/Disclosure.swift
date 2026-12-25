@@ -57,7 +57,7 @@ public enum Disclosure {
     /// scripted fakes, push to talk turned off, the loopback Whisper server and
     /// the speech models the brain runs itself (audio/local_speech.py).
     private static let offlineSpecs: Set<String> = [
-        "local", "heuristic", "none", "fake", "off", "whisper-local", "parakeet", "canary", "whisper",
+        "local", "heuristic", "none", "fake", "off", "whisper-local", "apple", "parakeet", "canary", "whisper",
     ]
     /// Servers the user runs: named only when their address is not loopback.
     private static let selfHosted: [String: String] = [
@@ -212,26 +212,29 @@ public enum Disclosure {
     }
 
     /// "OpenAI", "OpenAI and Google", "OpenRouter, Google and OpenAI".
-    public static func list(_ names: [String]) -> String {
+    public static func list(_ names: [String], words: (String) -> String = { $0 }) -> String {
         switch names.count {
         case 0: return ""
         case 1: return names[0]
-        default: return names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
+        default: return names.dropLast().joined(separator: ", ") + words(" and ") + names[names.count - 1]
         }
     }
 
     /// The first-run screen, shown once before any frame is sent. With
     /// `voiceLocal`, speech becomes text on this Mac and the voice is not sent.
     /// With memory on (the default) it also says what memory sends.
-    public static func firstRun(recipients: [String], voiceLocal: Bool = false, memoryOn: Bool = false) -> String {
+    /// `words` translates each sentence.
+    public static func firstRun(recipients: [String], voiceLocal: Bool = false, memoryOn: Bool = false,
+                                words: (String) -> String = { $0 }) -> String {
         guard !recipients.isEmpty else {
-            let base = "Freefall reads your screen, your voice and the text of the app you are using on this Mac only, while it is running."
-            return memoryOn ? base + " " + memoryLocal : base
+            let base = words("Starfall reads your screen, your voice and the text of the app you are using on this Mac only, while it is running.")
+            return memoryOn ? base + " " + words(memoryLocal) : base
         }
-        let base = voiceLocal
-            ? "Freefall sends your screen and the text of the app you are using to \(list(recipients)), while it is running. Your voice stays on this Mac."
-            : "Freefall sends your screen, your voice and the text of the app you are using to \(list(recipients)), while it is running."
-        return memoryOn ? base + " " + memorySent : base
+        let base = words(voiceLocal
+            ? "Starfall sends your screen and the text of the app you are using to %@, while it is running. Your voice stays on this Mac."
+            : "Starfall sends your screen, your voice and the text of the app you are using to %@, while it is running.")
+            .replacingOccurrences(of: "%@", with: list(recipients, words: words))
+        return memoryOn ? base + " " + words(memorySent) : base
     }
 
     static let voiceStays = "; your voice stays on this Mac"
@@ -254,7 +257,7 @@ public enum Disclosure {
         guard let recipient else {
             return "Notes for one app stay on this Mac: the model you picked runs here."
         }
-        return "Notes for one app go to \(recipient) with requests while that app is the one Freefall works in or the one in front."
+        return "Notes for one app go to \(recipient) with requests while that app is the one Starfall works in or the one in front."
     }
 
     /// Memory (Settings > Privacy), when the model is remote.

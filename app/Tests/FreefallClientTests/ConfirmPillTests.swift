@@ -85,6 +85,20 @@ import FreefallCore
         #expect(pill.contains(".keyboardShortcut(.cancelAction)"))
     }
 
+    @Test func aQueryMayNameAPoint() {
+        #expect(ClientSession.queryPoint("@90,70") == CGPoint(x: 90, y: 70))
+        for other in [nil, "Calculator", "@90", "@90,", "@a,b", "@1,2,3", "@inf,1"] { #expect(ClientSession.queryPoint(other) == nil) }
+    }
+
+    @Test func theQuestionIsAlwaysOnScreen() {
+        let size = CGSize(width: 1440, height: 900), box = OverlayRootView.pillBox
+        for at in [CGPoint.zero, CGPoint(x: 1440, y: 900), CGPoint(x: 700, y: 400)] {
+            let c = OverlayRootView.pillCenter(companion: at, size: size)
+            let r = CGRect(x: c.x - box.width / 2, y: c.y - box.height / 2, width: box.width, height: box.height)
+            #expect(CGRect(origin: .zero, size: size).contains(r), "\(at)")
+        }
+    }
+
     // MARK: Freefall's own input
 
     @Test func theExecutorMarksTheTimeItActs() {

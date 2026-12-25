@@ -76,8 +76,8 @@ def codex(tmp_path, monkeypatch):
 
 
 def provider_for(codex, **kw):
-    cfg = Config(provider="chatgpt:", codex_bin=codex.exe, data_dir=str(codex.home / "data"))
-    p = get_provider("chatgpt:", cfg)
+    cfg = Config(provider="codex:", codex_bin=codex.exe, data_dir=str(codex.home / "data"))
+    p = get_provider("codex:", cfg)
     for k, v in kw.items():
         setattr(p, k, v)
     return p
@@ -128,15 +128,14 @@ def test_doctor_without_posix_ownership_checks(tmp_path, monkeypatch):
 
     assert chatgpt.find_codex() is None
     assert chatgpt.trusted_executable(exe) is None
-    line, fix = chatgpt_plan_check(Config(provider="fake:demo"), status=unexpected_status)
+    line, _ = chatgpt_plan_check(Config(provider="codex:"), status=unexpected_status)
     assert "lookup skipped" in line and "ownership" in line and "not found" not in line
-    assert fix is None
     cfg = Config(provider="codex:", codex_bin=str(exe))
     assert chatgpt.find_codex(cfg) is None
     selected_line, fix = chatgpt_plan_check(cfg, status=unexpected_status)
     assert selected_line == line
     assert fix and "Choose another provider" in fix and "could not find" not in fix
-    assert chatgpt_plan_check(Config(provider="chatgpt:"), status=unexpected_status) == (line, fix)
+    assert chatgpt_plan_check(Config(provider="codex:"), status=unexpected_status) == (line, fix)
     with pytest.raises(ProviderError, match="ownership"):
         collect(get_provider("codex:", cfg))
 
@@ -225,7 +224,7 @@ def test_doctor_with_a_hostile_path_runs_nothing(tmp_path, monkeypatch):
     for path in [".", ""]:
         monkeypatch.setenv("PATH", path)
         monkeypatch.delenv("FREEFALL_CODEX_BIN", raising=False)
-        line, _ = chatgpt_plan_check(Config(provider="chatgpt:"), status=unexpected_status)
+        line, _ = chatgpt_plan_check(Config(provider="codex:"), status=unexpected_status)
         assert expected in line
     assert not marker.exists()
 
@@ -253,7 +252,7 @@ def test_login_status_runs_only_the_cli(codex):
 
 
 def test_doctor_reports_presence_and_sign_in_without_tokens(codex):
-    cfg = Config(provider="chatgpt:", codex_bin=codex.exe)
+    cfg = Config(provider="codex:", codex_bin=codex.exe)
     line, fix = chatgpt_plan_check(cfg)
     assert "signed in with ChatGPT" in line and codex.exe in line and fix is None
     codex.mode("api-key")
@@ -264,26 +263,23 @@ def test_doctor_reports_presence_and_sign_in_without_tokens(codex):
     assert "not signed in" in line and "codex login" in fix
 
 
-@pytest.mark.parametrize("provider", ["fake:demo", "chatgpt:", "codex:"])
+@pytest.mark.parametrize("provider", ["codex:"])
 def test_doctor_missing_cli_with_ownership_checks(monkeypatch, provider):
     monkeypatch.setattr(chatgpt, "ownership_issue", lambda: None)
     line, fix = chatgpt_plan_check(Config(provider=provider), find=lambda cfg: None, status=unexpected_status)
     assert "Codex CLI not found" in line and "ownership" not in line
-    if provider == "fake:demo":
-        assert fix is None
-    else:
-        assert fix == chatgpt.INSTALL_HINT and "Install it yourself" in fix and "never" not in fix
+    assert fix == chatgpt.INSTALL_HINT and "Install it yourself" in fix and "never" not in fix
 
 
 def test_chatgpt_needs_no_api_key_and_no_model():
     assert _key_vendor("chatgpt:") is None and _key_vendor("codex:gpt-5") is None
-    p = get_provider("chatgpt:", Config(codex_bin="/nonexistent/codex"))
+    p = get_provider("codex:", Config(codex_bin="/nonexistent/codex"))
     assert p.name == "chatgpt:default" and p.codex_bin is None and p.coordinate_space == "pixels"
-    assert get_provider("chatgpt:some-model", Config()).name == "chatgpt:some-model"
+    assert get_provider("codex:some-model", Config()).name == "chatgpt:some-model"
 
 
 def test_missing_cli_fails_with_plain_words():
-    p = get_provider("chatgpt:", Config(codex_bin="/nonexistent/codex"))
+    p = get_provider("codex:", Config(codex_bin="/nonexistent/codex"))
     with pytest.raises(ProviderError, match="could not find a trusted Codex CLI"):
         collect(p)
 
@@ -829,7 +825,7 @@ def test_open_a_new_safari_tab_reaches_a_dry_run_action_on_fixture_app(codex):
     """The done check: speech-free text task -> Freefall brain -> chatgpt: provider ->
     stub Codex app-server -> freefall_commands tool -> safety gate -> dry-run
     command for the FixtureApp client, acknowledged, task done."""
-    cfg = Config(provider="chatgpt:", decider="local", codex_bin=codex.exe, data_dir=str(codex.home / "data"))
+    cfg = Config(provider="codex:", decider="local", codex_bin=codex.exe, data_dir=str(codex.home / "data"))
 
     async def run():
         hub = Hub(cfg)

@@ -278,6 +278,9 @@ pub struct AxResult {
     pub windows: Option<Vec<[i64; 4]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<[u32; 2]>,
+    /// The role of the app's focused element, never its name or value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focused: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

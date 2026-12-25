@@ -43,12 +43,17 @@ VALIDATOR = Draft202012Validator(SPEC)
 PKG = Path(freefall.__file__).resolve().parent
 
 
+def event_names(d: dict) -> list[str]:
+    """x-macos-events: Starfall's own, which only the Python brain and the Mac app speak."""
+    return d.get("x-events", []) + d.get("x-macos-events", [])
+
+
 def events(direction: str) -> dict[str, str]:
     """event name -> $defs name, for one direction."""
     out = {}
     for name, d in DEFS.items():
         if d.get("x-direction") == direction:
-            for ev in d.get("x-events", []):
+            for ev in event_names(d):
                 out[ev] = name
     return out
 
@@ -72,7 +77,7 @@ def test_schema_is_valid_and_examples_validate():
         part = Draft202012Validator({"$defs": DEFS, "$ref": f"#/$defs/{name}"})
         for example in d.get("examples", []):
             assert not list(part.iter_errors(example)), (name, example)
-        for ev in d.get("x-events", []):
+        for ev in event_names(d):
             for example in d.get("examples", []):
                 assert not errors(envelope(ev, example)), (name, ev, errors(envelope(ev, example)))
                 checked += 1

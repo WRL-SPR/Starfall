@@ -145,6 +145,17 @@ public final class CGEventPoster: EventPoster {
                 tag(ev, flags: e.flags)
                 deliver(ev, target)
             }
+        case .scroll where e.pointsX != 0 || e.pointsY != 0:
+            for (i, step) in EventPlanner.glide(e.pointsX, e.pointsY).enumerated() {
+                if i > 0 { usleep(14_000) }
+                guard let ev = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2,
+                                       wheel1: Int32(step.y), wheel2: Int32(step.x), wheel3: 0) else {
+                    throw PostError.createFailed("scroll")
+                }
+                ev.location = point
+                tag(ev, flags: e.flags)
+                deliver(ev, target)
+            }
         case .scroll:
             guard let ev = CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 2, wheel1: Int32(e.dy), wheel2: Int32(e.dx), wheel3: 0) else {
                 throw PostError.createFailed("scroll")

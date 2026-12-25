@@ -213,6 +213,11 @@ public enum ShortcutRules {
     public struct Conflict: Equatable, Sendable {
         public var message: String
         public var blocking: Bool
+
+        public init(message: String, blocking: Bool) {
+            self.message = message
+            self.blocking = blocking
+        }
     }
 
     struct Known {
@@ -295,7 +300,7 @@ public enum ShortcutRules {
     /// The same rules against every other Freefall shortcut (talk, stop, open).
     public static func conflict(_ s: Shortcut, others: [Shortcut]) -> Conflict? {
         if s.keyCode != Shortcut.escapeKeyCode, others.contains(s) {
-            return Conflict(message: "\(s.display) is already a Freefall shortcut. Each one needs its own keys.", blocking: true)
+            return Conflict(message: "\(s.display) is already a Starfall shortcut. Each one needs its own keys.", blocking: true)
         }
         return conflict(s, other: nil)
     }
