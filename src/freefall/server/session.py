@@ -320,6 +320,7 @@ class Session:
         self.fresh_after = None
         self.capture = None
         self.widget_request = None
+        self.stops = 0  # stop() calls so far: a screen read begun before one is not returned
         self.transcription = None
         # Transcribes push to talk in the pause before the keys are released
         # (audio/early.py); one per recording, handed to listen() at the end.
@@ -1786,6 +1787,7 @@ class Session:
 
     async def stop(self, notify=True):
         self.widget_request = None
+        self.stops += 1
         self.stopping = True
         try:
             cancelled = []
@@ -1837,11 +1839,16 @@ class Session:
                     await self.warming
             await self.stop(False)
 
+    def widget_item(self, args):
+        """The live widget request these arguments name, or an error."""
+        item = self.widget_request
+        if not item or item[0] != args.get("widget_id") or time.monotonic() >= item[2]:
+            raise ValueError("Stopped or expired Starfall request")
+        return item
+
     async def call(self, op, **args):
         if op in {"widget_input", "widget_answer"} or "widget_id" in args:
-            item = self.widget_request
-            if not item or item[0] != args.get("widget_id") or time.monotonic() >= item[2]:
-                raise ValueError("Stopped or expired Starfall request")
+            item = self.widget_item(args)
             if op == "widget_input":
                 return item[1]
             if op == "widget_answer":
@@ -1857,6 +1864,7 @@ class Session:
             self.idle()
             if self.ws is None or self.mode != "background" or self.platform != "macos":
                 raise ValueError("Connect Starfall in macOS background mode")
+            stops = self.stops
             before = self.ring.newest()
             seq = before.seq if before else -1
             await self.emit("starfall.frame.request")
@@ -1866,6 +1874,12 @@ class Session:
             if self.mode != "background" or self.frames_held is not None:
                 raise ValueError("Screen unavailable")
             await self.fresh()
+            # The waits above take seconds: a stop, an answer or a newer request
+            # in between revokes this one, and its screen must not be shared.
+            if self.stops != stops:
+                raise ValueError("Stopped or expired Starfall request")
+            if "widget_id" in args:
+                self.widget_item(args)
             f = self.ring.newest()
             return dict(jpeg=f.b64(), seq=f.seq, width=f.width, height=f.height, session=self.id)
         if op == "starfall_act":

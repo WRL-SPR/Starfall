@@ -1,5 +1,6 @@
 import unittest
 import runpy
+import uuid
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -13,7 +14,7 @@ class ClaudeBridgeTests(unittest.IsolatedAsyncioTestCase):
         ring.newest.return_value = frame
         ring.wait_for = AsyncMock(return_value=None)
         app = SimpleNamespace(ws=True, idle=Mock(), ring=ring, mode="background", platform="macos",
-                              emit=AsyncMock(), frames_held=None, fresh=AsyncMock(), id="a")
+                              emit=AsyncMock(), frames_held=None, stops=0, fresh=AsyncMock(), id="a")
         with self.assertRaisesRegex(ValueError, "No fresh"):
             await Session.call(app, "starfall_observe")
         predicate = ring.wait_for.await_args.args[0]
@@ -44,7 +45,6 @@ class WidgetTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         from freefall.config import load_config
         from freefall.audio.local_speech import MODELS
-        import uuid
         self.ticket = str(uuid.uuid4()).upper()
         self.app = Session(load_config(), ws=AsyncMock())
         self.app.mode = "background"
@@ -83,3 +83,39 @@ class WidgetTests(unittest.IsolatedAsyncioTestCase):
         self.app.transcribe.assert_not_called()
         self.app.start.assert_not_called()
         self.assertIsNone(self.app.widget_request)
+
+    async def observe_during(self, change, **args):
+        """starfall_observe with `change` run while it waits for its frame."""
+        frame = SimpleNamespace(seq=1, width=4, height=4, b64=lambda: "screen")
+        self.app.platform = "macos"
+        self.app.fresh = AsyncMock()
+
+        async def wait_for(_predicate, _timeout):
+            await change()
+            return frame
+
+        self.app.ring = Mock()
+        self.app.ring.newest.return_value = frame
+        self.app.ring.wait_for = wait_for
+        return await self.app.call("starfall_observe", **args)
+
+    async def test_late_screen_is_not_shared(self):
+        async def nothing():
+            pass
+
+        async def answered():
+            await self.app.call("widget_answer", widget_id=self.ticket, answer="done")
+
+        async def replaced():
+            await self.app.stop()
+            await self.app.queue_widget(str(uuid.uuid4()).upper(), "next")
+
+        await self.app.queue_widget(self.ticket, "first")
+        self.assertEqual((await self.observe_during(nothing, widget_id=self.ticket))["jpeg"], "screen")
+        for change in (self.app.stop, answered, replaced):
+            await self.app.queue_widget(self.ticket, "first")
+            with self.assertRaisesRegex(ValueError, "Stopped"):
+                await self.observe_during(change, widget_id=self.ticket)
+        # A session opened from the menu has no ticket; stop revokes it too.
+        with self.assertRaisesRegex(ValueError, "Stopped"):
+            await self.observe_during(self.app.stop)
