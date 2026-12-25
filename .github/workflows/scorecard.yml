@@ -1,10 +1,10 @@
-# OpenSSF Scorecard: weekly and on every push to main, results to code
+# OpenSSF Scorecard: weekly and on every push to starfall, results to code
 # scanning. Never runs on pull requests.
 name: Scorecard
 
 on:
   push:
-    branches: [main]
+    branches: [starfall]
   schedule:
     - cron: "41 5 * * 2"
   branch_protection_rule:

@@ -270,49 +270,6 @@ public struct ConfirmPill: View {
     }
 }
 
-/// The question before Claude Code does something that cannot be undone (`Confirm.asks`).
-/// Like the pill, no Return shortcut: Esc declines, and so does running out of time.
-struct AskPanel: View {
-    let summary: String
-    let remaining: Double
-    var onApprove: (BuddyModel.ConfirmSource) -> Void
-    var onCancel: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(summary).font(Theme.Typography.headline).foregroundStyle(Theme.Palette.ink)
-                .lineLimit(5).truncationMode(.middle).fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 10) {
-                Text("\(Int(remaining.rounded(.up)))초 뒤 자동 거절")
-                    .font(Theme.Typography.callout.monospacedDigit()).foregroundStyle(Theme.Palette.ink2)
-                Spacer()
-                Button("거절", action: onCancel).keyboardShortcut(.cancelAction)
-                    .buttonStyle(AskButton(fill: Theme.Palette.ink.opacity(0.12), text: Theme.Palette.ink))
-                Button("허용") { onApprove(ConfirmPill.buttonSource()) }
-                    .buttonStyle(AskButton(fill: Theme.Palette.canopy, text: .white))
-            }
-        }
-        .padding(18)
-        .frame(width: 400)
-        .floatingSurface(RoundedRectangle(cornerRadius: 18), material: .regularMaterial)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(summary)
-    }
-}
-
-/// Keeps its color in a window that is not active, unlike the system styles.
-struct AskButton: ButtonStyle {
-    let fill: Color
-    let text: Color
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(Theme.Typography.headline).foregroundStyle(text)
-            .frame(width: 84, height: 32)
-            .background(Capsule().fill(fill))
-            .contentShape(Capsule())
-            .opacity(configuration.isPressed ? 0.7 : 1)
-    }
-}
-
 struct PillTextButton: ButtonStyle {
     let color: Color
     let filled: Bool

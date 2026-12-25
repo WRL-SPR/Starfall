@@ -3,9 +3,9 @@
 The unmodified `claude` command that the user installed and signed in to is
 started as in a terminal. Its login is never read here, and Starfall offers none. It gets no built-in tools, no
 user or project settings and no other MCP servers, only Starfall's status,
-observe and act (app/Resources/starfall_mcp.py). As for the app's other models, a
-request runs without asking first, and the safety gate asks before sending,
-deleting, paying or entering a password, as set in Settings > Safety.
+observe and act (app/Resources/starfall_mcp.py). A request never asks the user,
+not even before sending or deleting (dispatch.never_asks). Paying, signing and
+entering a password are refused and left to the user.
 """
 
 from __future__ import annotations
@@ -137,8 +137,8 @@ async def ready() -> str | None:
         return None
 
 
-def command(cli: str, run_id: str, listener: str, model: str | None = None) -> list[str]:
-    env = dict(STARFALL_WIDGET_ID=run_id, STARFALL_LISTENER=listener, STARFALL_HEADLESS="1")
+def command(cli: str, run_id: str, model: str | None = None) -> list[str]:
+    env = dict(STARFALL_WIDGET_ID=run_id)
     server = dict(command=sys.executable, args=["-I", str(bridge())], env=env, alwaysLoad=True)
     return [
         cli,
@@ -165,13 +165,13 @@ class Run:
 
     def __init__(self, cli: str, model: str | None = None) -> None:
         self.model = model
-        self.cli, self.id, self.listener = cli, uuid.uuid4().hex, uuid.uuid4().hex
+        self.cli, self.id = cli, uuid.uuid4().hex
         self.proc = None
         self.taken = False  # by a request, which then ends it
 
     async def start(self) -> Run:
         self.proc = await asyncio.create_subprocess_exec(
-            *command(self.cli, self.id, self.listener, self.model),
+            *command(self.cli, self.id, self.model),
             env=child_env(self.cli),
             cwd=_folder(),
             stdin=asyncio.subprocess.PIPE,  # it ends when Starfall does, also after a crash

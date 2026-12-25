@@ -237,30 +237,6 @@ final class AppState: ObservableObject {
         return id
     }
 
-    private func openClaudeWidget(_ id: String) {
-        guard let script = Bundle.main.url(forResource: "Starfall-Claude", withExtension: "command"),
-              UUID(uuidString: id) != nil else { stop(); return }
-        do {
-            let folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-                .appendingPathComponent("Starfall Launch")
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            let file = folder.appendingPathComponent(id + ".command")
-            let path = script.path.replacingOccurrences(of: "'", with: "'\\''")
-            // No user text or credentials in the launcher or process arguments.
-            let body = "#!/bin/zsh -f\n/bin/rm -f -- \"$0\"\nexec '\(path)' '\(id)'\n"
-            try Data(body.utf8).write(to: file, options: .withoutOverwriting)
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
-            NSWorkspace.shared.open([file], withApplicationAt: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"), configuration: NSWorkspace.OpenConfiguration()) { [weak self] _, error in
-                if let error {
-                    DispatchQueue.main.async {
-                        if self?.claudeTicket == id { self?.stop() }
-                        NSApp.presentError(error)
-                    }
-                }
-            }
-        } catch { stop(); NSApp.presentError(error) }
-    }
-
     @Published var interfaceLanguage = InterfaceLanguage.current {
         didSet {
             UserDefaults.standard.set(interfaceLanguage.rawValue, forKey: InterfaceLanguage.key)
@@ -1124,14 +1100,6 @@ final class AppState: ObservableObject {
         s.endConversation = { [weak self] in self?.stopVoiceInput() }
         s.events.liveTranscript = { [weak self, weak s] t in
             if let self, let s, self.session === s, let id = self.claudeTicket {
-                if t.role == "ready:" + id { self.openClaudeWidget(id); return }
-                if t.role == "reused:" + id {
-                    // The open terminal took the request: bring it forward, as a
-                    // new one would be, so its approval prompts are seen.
-                    NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Terminal").first?
-                        .activate(options: [])
-                    return
-                }
                 if t.role == "stopped:" + id {  // the user said stop
                     self.stopVoiceInput()
                     self.overlay.model.set(state: .idle)
