@@ -1,15 +1,12 @@
-# CodeQL on every pull request, every push to starfall and weekly, for every
-# language here that CodeQL reads: Python, Rust, Swift and the workflows
+# CodeQL, started by hand (see ci.yml), for every language
+# here that CodeQL reads: Python, Rust, Swift and the workflows
 # themselves. Results go to code scanning. Required checks: codeql-python,
 # codeql-rust, codeql-swift, codeql-actions.
 name: CodeQL
 
+# Private repositories pay for Actions minutes. Once this one is public, add back:
+# push to starfall, pull_request, schedule (cron "17 4 * * 1").
 on:
-  push:
-    branches: [starfall]
-  pull_request:
-  schedule:
-    - cron: "17 4 * * 1"
   workflow_dispatch:
 
 permissions:
