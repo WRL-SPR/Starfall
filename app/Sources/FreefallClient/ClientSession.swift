@@ -349,6 +349,7 @@ public final class ClientSession {
         var data = (try? JSONValue.from(create)) ?? [:]
         if case .object(var o) = data {
             o["drive_consent"] = .bool(config.driveConsent)
+            o["platform"] = .string("macos")
             if let token = config.ownerToken {
                 // Prove the token without sending it, and ask the brain to prove it too.
                 let nonce = BrainLaunch.newOwnerToken()
@@ -1002,6 +1003,7 @@ public final class ClientSession {
         var data = (try? JSONValue.from(s)) ?? [:]
         if case .object(var o) = data {
             o["drive_consent"] = .bool(config.driveConsent)
+            o["platform"] = .string("macos")
             data = .object(o)
         }
         connection.send(Envelope(type: EventType.clientState, session: sessionID, ts: clock.now(), data: data))

@@ -676,9 +676,8 @@ class SessionBrain(Brain):
         # The table read for this frame, as a planner turn waits for it
         # (BrainLoop._turn): the client sends it just after the frame.
         table = await self.elements.wait_for(frame.seq, frame.width, frame.height) if self.elements else None
-        if pinned is not None:
-            if table is not pinned:
-                raise ValueError("controls changed")
+        if pinned is not None and table is not pinned:
+            raise ValueError("controls changed")
         commands = [parse_line(line, width=frame.width, height=frame.height, elements=table) for line in lines]
         if any(not isinstance(c, Command) or "\n" in line or "\r" in line for c, line in zip(commands, lines)):
             raise ValueError("invalid command batch")
@@ -705,6 +704,8 @@ class SessionBrain(Brain):
                     t = self.clock.now()
                     await self._dispatch(cmd, ActionTiming(1, i, cmd.raw, frame.t, t, t, t, t), frame)
                     last = self.timings[-1].extra
+                    if pinned is not None and (last.get("error") or last.get("verdict") == "deny"):
+                        break
                     if self.interrupted.is_set() or last["verdict"] == "deny" and not last.get("soft"):
                         break
             finally:

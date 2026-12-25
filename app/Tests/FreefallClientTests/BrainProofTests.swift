@@ -62,6 +62,7 @@ import Testing
             Issue.record("no owner proof in session.create")
             return
         }
+        #expect(o["platform"] == .string("macos"))
         #expect(nonce.count == 64)
         #expect(proof == BrainLaunch.ownerProof(token: Self.token, role: .app, nonce: nonce))
         #expect(o["owner_token"] == nil)
