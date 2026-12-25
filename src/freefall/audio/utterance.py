@@ -142,13 +142,15 @@ _TRAIL = re.compile(rf"(?:\s+(?:{_POLITE}))+$")
 
 
 # "스타폴, ..." and the ways a recogniser writes it.
-_NAME = re.compile(r"^\W*(?:(?:hey|헤이|야)\W+)?(?:스타\s*[폴볼펄홀팔풀]|star\s*fall)(?:[아야](?=\W|$))?(?!\w)\W*", re.I)
+_NAME = re.compile(
+    r"^\W*(?:(?:hey|헤이|야)\W+)?(?:스타\s*[폴볼펄홀팔풀]|star\s*fall)(?:[아야](?=\W|$))?(?!\w)\W*", re.I
+)
 
 
 def without_name(text: str) -> str | None:
     """What follows Starfall's name at the start of `text`; None without it."""
     m = _NAME.match(text)
-    return text[m.end():] if m else None
+    return text[m.end() :] if m else None
 
 
 def is_stop(text: str) -> bool:

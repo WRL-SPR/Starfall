@@ -332,7 +332,7 @@ def system_prompt(
             "https://www.youtube.com/@handle/videos. Never guess a handle: search for the channel first.\n"
             "- Prefer the app's own shortcuts to hunting for a button, and send the whole run in one turn: "
             'open "Notes", wait 800, press cmd+n, type "...". After an open only wait, press and type may follow in that turn; '
-            'to read or click what opened, or to report on it, end the turn after wait and look at the next screenshot first.\n'
+            "to read or click what opened, or to report on it, end the turn after wait and look at the next screenshot first.\n"
             '- In work with several parts, start a new part with say "..." (one short sentence: what you see or do next), then its '
             "commands in the same turn. A say alone ends the task as a question to the user.\n"
             "- Before done, make sure your own command did what was asked and the screen shows it. Never say that you pressed or "

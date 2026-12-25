@@ -25,10 +25,15 @@ def test_apples_speech_is_local_and_needs_nothing_here(monkeypatch):
         asyncio.run(make_stt(ls.APPLE, cfg).transcribe(b"\0" * 9600, 24000))
 
 
-@pytest.mark.parametrize("spec, hint, told", [
-    ("whisper:turbo", "ko", {"language": "ko"}), ("whisper:turbo", "", {}),
-    ("canary:180m-flash", "ko", {"language": "en"}), ("canary:180m-flash", "fr", {"language": "fr"}),
-])
+@pytest.mark.parametrize(
+    "spec, hint, told",
+    [
+        ("whisper:turbo", "ko", {"language": "ko"}),
+        ("whisper:turbo", "", {}),
+        ("canary:180m-flash", "ko", {"language": "en"}),
+        ("canary:180m-flash", "fr", {"language": "fr"}),
+    ],
+)
 def test_the_language_the_user_set_reaches_the_model(spec, hint, told):
     np = pytest.importorskip("numpy")
     m = ls.Model.__new__(ls.Model)
@@ -42,7 +47,13 @@ def heard(**data):
     """What the app's end of a recording starts, with a session cut down to that."""
     got = []
     s = S.Session.__new__(S.Session)
-    s.cfg, s.audio, s.audio_overflow, s.early, s.transcription = Config(stt=ls.APPLE), bytearray(b"\1\0" * 4800), False, None, None
+    s.cfg, s.audio, s.audio_overflow, s.early, s.transcription = (
+        Config(stt=ls.APPLE),
+        bytearray(b"\1\0" * 4800),
+        False,
+        None,
+        None,
+    )
     s.caption_epoch = s.caption_at = 0
     s.telemetry = s.frame_guard = None
 
@@ -70,8 +81,13 @@ def test_the_apps_words_start_the_request_at_once():
 
 
 def test_while_another_app_plays_only_words_for_starfall_count():
-    assert heard(type="input.audio.end", data={"text": "오늘의 뉴스입니다", "named": True}) == [("error", "audio", "No speech heard")]
-    assert heard(type="input.audio.end", data={"text": "스타폴 소리 줄여 줘", "named": True})[-1] == ("start", "소리 줄여 줘")
+    assert heard(type="input.audio.end", data={"text": "오늘의 뉴스입니다", "named": True}) == [
+        ("error", "audio", "No speech heard")
+    ]
+    assert heard(type="input.audio.end", data={"text": "스타폴 소리 줄여 줘", "named": True})[-1] == (
+        "start",
+        "소리 줄여 줘",
+    )
     assert heard(type="input.audio.end", data={"text": "멈춰", "named": True})[-1] == ("stop",)
 
 

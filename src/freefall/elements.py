@@ -306,7 +306,11 @@ def claude_controls(reply: dict) -> list[dict]:
     name once per place: a video's picture and title are the same link."""
     out, last = [], None
     for e in reply.get("elements") or []:
-        if not isinstance(e, dict) or e.get("role") in CLAUDE_SKIPS or not (element_name(e) or e.get("role") in CLAUDE_FIELDS | CLAUDE_SWITCHES):
+        if (
+            not isinstance(e, dict)
+            or e.get("role") in CLAUDE_SKIPS
+            or not (element_name(e) or e.get("role") in CLAUDE_FIELDS | CLAUDE_SWITCHES)
+        ):
             continue
         key = (e.get("role"), element_name(e))
         if key == last and key[1]:

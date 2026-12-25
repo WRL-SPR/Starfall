@@ -558,22 +558,30 @@ def browser_lookup_request(task: str) -> bool:
     """Public web requests, not Finder, in-document searches or quoted dictation."""
     if re.search(r"하지\s*마|말고|없이|입력해|써\s*줘|붙여|파일|폴더|문서에서|방문\s*기록|메일|비밀번호", task):
         return False
-    return bool(re.fullmatch(
-        r"\s*(?:(?:맥|맥북|macOS|Mac)(?:의)?\s*(?:키보드\s*)?단축키[를은]?\s*"
-        r"|(?:웹|인터넷|브라우저|구글|네이버)(?:에서|로|으로)?\s*.{0,100}?)"
-        r"(?:찾아|검색해|조사해|알아봐)\s*(?:줘|줄래|주세요|봐|봐줘)?[.?! ]*", task, re.I))
+    return bool(
+        re.fullmatch(
+            r"\s*(?:(?:맥|맥북|macOS|Mac)(?:의)?\s*(?:키보드\s*)?단축키[를은]?\s*"
+            r"|(?:웹|인터넷|브라우저|구글|네이버)(?:에서|로|으로)?\s*.{0,100}?)"
+            r"(?:찾아|검색해|조사해|알아봐)\s*(?:줘|줄래|주세요|봐|봐줘)?[.?! ]*",
+            task,
+            re.I,
+        )
+    )
 
 
 def search_page(text: str) -> bool:
     try:
         # `Safari https://...` opens the link in the browser named.
         url = urlsplit(re.sub(r"^[^:/]{1,60}? (?=https://)", "", text))
-        if url.scheme != 'https' or url.username or url.password:
+        if url.scheme != "https" or url.username or url.password:
             return False
-        if url.hostname == 'search.naver.com':
-            return url.path == '/search.naver' and bool(parse_qs(url.query).get('query'))
-        return (url.hostname in {'www.google.com', 'www.google.co.kr', 'www.bing.com', 'duckduckgo.com'}
-                and url.path in ('/search', '/', '') and bool(parse_qs(url.query).get('q')))
+        if url.hostname == "search.naver.com":
+            return url.path == "/search.naver" and bool(parse_qs(url.query).get("query"))
+        return (
+            url.hostname in {"www.google.com", "www.google.co.kr", "www.bing.com", "duckduckgo.com"}
+            and url.path in ("/search", "/", "")
+            and bool(parse_qs(url.query).get("q"))
+        )
     except ValueError:
         return False
 
@@ -583,10 +591,13 @@ def arithmetic_return(task, command):
     Ask for an explicit target instead, before dispatch or approval."""
     if not isinstance(command, Command) or command.verb != "press" or command.args.get("keys") != ["return"]:
         return False
-    return bool(re.search(
-        r"(?:[0-9일이삼사오육칠팔구십백천만영공]+)\s*(?:더하기|빼기|곱하기|나누기|[+×÷*/−-])\s*[0-9일이삼사오육칠팔구십백천만영공]+",
-        task,
-    ) and not re.search(r"검색|찾아|보내|입력만|search|send|email|https?://", task, re.I))
+    return bool(
+        re.search(
+            r"(?:[0-9일이삼사오육칠팔구십백천만영공]+)\s*(?:더하기|빼기|곱하기|나누기|[+×÷*/−-])\s*[0-9일이삼사오육칠팔구십백천만영공]+",
+            task,
+        )
+        and not re.search(r"검색|찾아|보내|입력만|search|send|email|https?://", task, re.I)
+    )
 
 
 class Brain:
@@ -2236,19 +2247,34 @@ class Brain:
                     self._log("after_rejected", turn=turn, raw=p.raw)
                     skipped.append(p.raw)
                     continue
-                if (self.cfg.app_client and self.cfg.background and resolve_platform(self.cfg.platform) == "macos"
-                        and arithmetic_return(self.task, p)):
-                    p = Rejected(p.raw, "Return was not run. If evaluating arithmetic in Calculator, inspect the "
-                                 "current display. Click the visible equals button once only if still unevaluated, "
-                                 "then read the result. Do not repeat the input or use Return.")
+                if (
+                    self.cfg.app_client
+                    and self.cfg.background
+                    and resolve_platform(self.cfg.platform) == "macos"
+                    and arithmetic_return(self.task, p)
+                ):
+                    p = Rejected(
+                        p.raw,
+                        "Return was not run. If evaluating arithmetic in Calculator, inspect the "
+                        "current display. Click the visible equals button once only if still unevaluated, "
+                        "then read the result. Do not repeat the input or use Return.",
+                    )
                 if self.browser_lookup and isinstance(p, Command):
-                    if self.search_ack_at is None and p.verb not in ("wait", "inspect") and not (
-                        p.verb == "say" and p.args.get("text", "").strip().endswith("?")
-                    ) and not (
-                        p.verb == "open" and search_page(p.args["text"])
+                    if (
+                        self.search_ack_at is None
+                        and p.verb not in ("wait", "inspect")
+                        and not (p.verb == "say" and p.args.get("text", "").strip().endswith("?"))
+                        and not (p.verb == "open" and search_page(p.args["text"]))
                     ):
-                        p = Rejected(p.raw, "Search in the browser first. Open a public HTTPS search results URL with a query, or ask if unclear.")
-                    elif p.verb in ("say", "answer", "done") and self.search_ack_at is not None and frame.t <= self.search_ack_at:
+                        p = Rejected(
+                            p.raw,
+                            "Search in the browser first. Open a public HTTPS search results URL with a query, or ask if unclear.",
+                        )
+                    elif (
+                        p.verb in ("say", "answer", "done")
+                        and self.search_ack_at is not None
+                        and frame.t <= self.search_ack_at
+                    ):
                         p = Rejected(p.raw, "Wait for a new frame showing results before answering.")
                 if isinstance(p, Rejected):
                     self.print(f"rejected: {p.raw!r} ({p.reason})")
@@ -2259,7 +2285,9 @@ class Brain:
                 if waited and p.verb in ("say", "answer", "done") and self.cfg.app_client and self.cfg.background:
                     self.print(f"looks first: {p.raw}")
                     self._log("looks_first", turn=turn, raw=p.raw)
-                    self.feedback.append("What you opened is on this new screenshot. Look at it and go on with the task.")
+                    self.feedback.append(
+                        "What you opened is on this new screenshot. Look at it and go on with the task."
+                    )
                     rejected = True
                     continue
                 if p.verb == "open":

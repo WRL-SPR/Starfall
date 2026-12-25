@@ -352,7 +352,11 @@ def login(another: bool = False, show=open_page) -> dict[str, Any]:
         got = _wait_for_callback(server, time.monotonic() + LOGIN_TIMEOUT_S)
     if "code" not in got:
         denied = got.get("error") == "access_denied"
-        raise (PlanNotAllowed("not allowed on the ChatGPT page") if denied else SignInError("ChatGPT did not finish the sign-in"))
+        raise (
+            PlanNotAllowed("not allowed on the ChatGPT page")
+            if denied
+            else SignInError("ChatGPT did not finish the sign-in")
+        )
     if got.get("iss", ISSUER) != ISSUER:
         raise SignInError("the answer did not come from OpenAI")
     issued = got.get("client_id")
@@ -422,6 +426,7 @@ def logout() -> bool:
 
 
 # --- the provider -------------------------------------------------------------
+
 
 def listed_models(reply: Any) -> list[tuple[str, str]]:
     """(id, name) of the models OpenAI offers this account, in its order."""
@@ -498,7 +503,6 @@ class ChatGPTPlanProvider(OpenAIResponses):
             return ProviderError(f"ChatGPT did not accept the sign-in. {SIGN_IN_HINT}")
         return err
 
-
     def failed(self, kind: str, event: dict) -> ProviderError:
         # A plan limit can also arrive after the stream began.
         text = json.dumps(event)
@@ -527,7 +531,9 @@ def main(argv: list[str] | None = None) -> int:
             login(another=len(args) > 1)
         elif args == ["logout"]:
             if not logout():
-                print("Signed out here. OpenAI did not confirm it: you can also disconnect Starfall in ChatGPT's settings.")
+                print(
+                    "Signed out here. OpenAI did not confirm it: you can also disconnect Starfall in ChatGPT's settings."
+                )
                 return 2
         elif args == ["models"]:  # for the widget's menu: id, tab, name
             with _http() as http:

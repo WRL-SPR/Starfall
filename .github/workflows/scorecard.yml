@@ -1,8 +1,7 @@
-# OpenSSF Scorecard, started by hand (see ci.yml), results to code scanning.
+# OpenSSF Scorecard, started by hand (`gh workflow run scorecard.yml`), results to code scanning.
 name: Scorecard
 
-# Private repositories pay for Actions minutes. Once this one is public, add back:
-# push to starfall, schedule (cron "41 5 * * 2"), branch_protection_rule.
+# To run it by itself, add: push to starfall, schedule (cron "41 5 * * 2"), branch_protection_rule.
 on:
   workflow_dispatch:
 
