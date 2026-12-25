@@ -68,15 +68,19 @@ def test_verified_calculation():
             store.put(ElementTable('id',1,100,100,els))
 
         update('47 + 36', '83')
-        steps = [([7],['0']), ([3,4,2,5,6],['47 + 36']), ([1],['47 + 36','83'])]
+        steps = [([3,4,2,5,6],['47 + 36']), ([1],['47 + 36','83'])]
         async def raw(lines, *, pinned):
             assert pinned is store.latest
             ids, values = steps.pop(0)
-            assert lines == [f'press #{n}' for n in ids]
-            brain.timings.extend(SimpleNamespace(extra={}) for n in ids)
+            assert lines == (['press escape'] if ids is None else [f'press #{n}' for n in ids])
+            brain.timings.extend(SimpleNamespace(extra={}) for n in lines)
             update(*values)
 
         brain = SimpleNamespace(elements=store,timings=[],raw=raw,interrupted=asyncio.Event())
+        assert await calculate(brain, '계산기에서 47+36 계산해줘') == '47 + 36 = 83'
+        assert not steps
+        update('47 + 36')
+        steps.extend([(None,['0']),([3,4,2,5,6],['47 + 36']),([1],['47 + 36','83'])])
         assert await calculate(brain, '계산기에서 47+36 계산해줘') == '47 + 36 = 83'
         assert not steps
     asyncio.run(run())

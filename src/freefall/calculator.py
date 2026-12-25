@@ -87,13 +87,19 @@ async def calculate(brain, request):
             raise InstantError('계산기 버튼 입력이 완료되지 않았어요.')
 
     table, keys, values = await wait(bool, '표시창을')
-    for _ in range(2):
-        if values == ['0']:
-            break
-        await press(table, keys, ['모두 지우기' if keys.get('모두 지우기') else '지우기'])
-        table, keys, values = await wait(lambda v: v != values, '초기화를')
-    if values != ['0']:
-        raise InstantError('계산기가 초기화되지 않았어요.')
+    # A digit starts a new expression after evaluation. For unfinished input,
+    # use Calculator's Escape shortcut through the normal background key gate.
+    # The only nonempty AX values in this scope are Apple's Calculator display.
+    if len(values) == 1 and values != ['0']:
+        if not re.fullmatch(r'[0-9+×÷().%−/-]+', values[0]) or brain.interrupted.is_set():
+            raise InstantError('계산기의 이전 입력을 확인할 수 없어요.')
+        await brain.raw(['press escape'], pinned=table)
+        last = brain.timings[-1].extra
+        if last.get('error') or last.get('verdict') == 'deny':
+            raise InstantError('계산기 초기화가 중단됐어요.')
+        table, keys, values = await wait(lambda v: v == ['0'], '초기화를')
+    if values != ['0'] and not (len(values) == 2 and all(re.fullmatch(r'[0-9+×÷().%−/-]+', v) for v in values)):
+        raise InstantError('계산기 표시창의 상태를 확인할 수 없어요.')
     await press(table, keys, [*a, operator, *b])
     table, keys, _ = await wait(lambda v: v == [expression], '새 수식을')
     await press(table, keys, ['등호'])
