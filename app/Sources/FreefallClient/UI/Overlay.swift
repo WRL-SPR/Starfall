@@ -127,10 +127,16 @@ struct OverlayRootView: View {
             if !model.ink.isEmpty { InkLayer(inks: model.ink, origin: origin, time: pose.time) }
             if !pose.trail.isEmpty && !Theme.Motion.reduce {
                 Canvas { ctx, _ in
+                    var previous = tip
                     for d in pose.trail {
                         let p = local(d.point)
-                        ctx.fill(Path(ellipseIn: CGRect(x: p.x - d.size / 2, y: p.y - d.size / 2, width: d.size, height: d.size)),
-                                 with: .color(Theme.Palette.canopy.opacity(d.alpha)))
+                        var streak = Path()
+                        streak.move(to: previous)
+                        streak.addLine(to: p)
+                        let tint = d.alpha > 0.27 ? Theme.Palette.canopyHi : Theme.Palette.canopyDeep
+                        ctx.stroke(streak, with: .color(tint.opacity(d.alpha * 1.45)),
+                                   style: StrokeStyle(lineWidth: d.size * 0.78, lineCap: .round))
+                        previous = p
                     }
                 }
                 .allowsHitTesting(false)

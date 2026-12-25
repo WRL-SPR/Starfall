@@ -10,13 +10,28 @@ public struct DropShape: Shape {
         func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * k, y: rect.minY + y * k) }
         var path = Path()
         path.move(to: p(3, 3))
-        path.addLine(to: p(18.43, 7.34))
-        let c = p(16, 16)
-        let a0 = atan2(7.34 - 16, 18.43 - 16)
-        let a1 = atan2(18.43 - 16, 7.34 - 16)
-        path.addArc(center: c, radius: 9 * k, startAngle: .radians(a0), endAngle: .radians(a1), clockwise: false)
+        path.addCurve(to: p(21,12), control1: p(10,9), control2: p(17,9))
+        path.addCurve(to: p(17,26), control1: p(28,16), control2: p(25,26))
+        path.addCurve(to: p(9,18), control1: p(12,26), control2: p(9,23))
+        path.addCurve(to: p(3,3), control1: p(8.5,11), control2: p(7,8))
         path.closeSubpath()
         return path
+    }
+}
+
+public struct StarfallSpark: Shape {
+    public init() {}
+    public func path(in rect: CGRect) -> Path {
+        var p = Path()
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * rect.width, y: rect.minY + y * rect.height)
+        }
+        p.move(to: pt(0.5, 0))
+        p.addQuadCurve(to: pt(1,0.5), control: pt(0.55,0.45))
+        p.addQuadCurve(to: pt(0.5,1), control: pt(0.55,0.55))
+        p.addQuadCurve(to: pt(0,0.5), control: pt(0.45,0.55))
+        p.addQuadCurve(to: pt(0.5,0), control: pt(0.45,0.45))
+        return p
     }
 }
 
@@ -36,11 +51,11 @@ struct BuddyGlyph: View {
             case .done:
                 Image(systemName: "checkmark").font(.system(size: 7.5, weight: .heavy))
             default:
-                EmptyView()
+                StarfallSpark().fill(.white).frame(width: 10, height: 13).shadow(color: .white.opacity(0.65), radius: 1.5)
             }
         }
         .foregroundStyle(.white)
-        .position(x: 16, y: 16)
+        .position(x: 17, y: 18)
         .transition(.scale.combined(with: .opacity))
     }
 }
@@ -101,12 +116,12 @@ public struct BuddyView: View {
             if state == .thinking {
                 ShimmerBand(time: time).frame(width: 28, height: 28).clipped().mask(DropShape())
             }
-            Ellipse().fill(.white.opacity(0.35)).frame(width: 9, height: 6)
-                .rotationEffect(.degrees(-45)).position(x: 12.5, y: 12.5)
+            Ellipse().fill(.white.opacity(0.22)).frame(width: 7, height: 1.8)
+                .rotationEffect(.degrees(30)).position(x: 17.5, y: 11.8)
             if Theme.Accessibility.increaseContrast {
                 DropShape().stroke(Theme.Palette.ink.opacity(0.6), lineWidth: 2.6)
             }
-            DropShape().stroke(.white.opacity(0.95), lineWidth: 1.6)
+            DropShape().stroke(.white.opacity(0.97), lineWidth: 1.15)
             BuddyGlyph(state: state)
         }
         .frame(width: 28, height: 28)

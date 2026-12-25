@@ -39,12 +39,12 @@ private final class OrbPanel: NSPanel {
             if event.type == .leftMouseUp {
                 self.start = nil
                 if dragging {
-                    saveFrame(usingName: "FreefallConversationBar")
+                    saveFrame(usingName: "StarfallConversationBar")
                     moved?()
                 } else if abs(start.y - frame.midY) <= 23 {
                     let dx = start.x - frame.midX
-                    if dx < -3 && dx > -53 { typeText?() }
-                    if dx > 3 && dx < 53 { tapped?() }
+                    if dx < 20 && dx > -27 { typeText?() }
+                    if dx > 20 && dx < 75 { tapped?() }
                 }
             }
         default: super.sendEvent(event)
@@ -54,7 +54,7 @@ private final class OrbPanel: NSPanel {
 
 /// Keep the compact control independent of pointer and per-frame pose updates.
 final class VoiceWidget {
-    private let panel = OrbPanel(contentRect: NSRect(x: 0, y: 0, width: 124, height: 68),
+    private let panel = OrbPanel(contentRect: NSRect(x: 0, y: 0, width: 168, height: 68),
                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private var updates: AnyCancellable?
     private let state: AppState
@@ -66,7 +66,7 @@ final class VoiceWidget {
         panel.editing = false
         panel.contentView = compact
         panel.setFrame(home, display: true)
-        panel.setFrameAutosaveName("FreefallConversationBar")
+        panel.setFrameAutosaveName("StarfallConversationBar")
     }
     private func edit() {
         guard !panel.editing, !state.live, !state.listening, state.overlay.model.confirm == nil,
@@ -125,10 +125,10 @@ final class VoiceWidget {
         panel.sharingType = .none
         panel.isMovableByWindowBackground = false
         if let screen = NSScreen.main {
-            panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.midX - 62, y: screen.visibleFrame.minY + 14))
+            panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.midX - 84, y: screen.visibleFrame.minY + 14))
         }
-        panel.setFrameAutosaveName("FreefallConversationBar")
-        panel.setFrameUsingName("FreefallConversationBar")
+        panel.setFrameAutosaveName("StarfallConversationBar")
+        panel.setFrameUsingName("StarfallConversationBar")
         panel.closeText = { [weak self] in self?.closeEditor() }
         panel.moved = { [weak self] in
             guard let self, self.card.isVisible, self.state.subtitle?.point == nil else { return }
@@ -203,9 +203,29 @@ private struct ListeningBars: View {
         HStack(spacing: 2.5) {
             ForEach(0..<5, id: \.self) { i in
                 let k = Double(2 - abs(i-2))
-                Capsule().fill(.red.gradient).frame(width: 2.8, height: 4 + k*3 + (5+k*4)*model.micLevel)
+                Capsule().fill(LinearGradient(colors: [.cyan, .indigo], startPoint: .top, endPoint: .bottom)).frame(width: 2.8, height: 4 + k*3 + (5+k*4)*model.micLevel)
             }
         }
+    }
+}
+
+private struct StarfallEmblem: View {
+    let model: BuddyModel
+    let listening: Bool
+    var body: some View {
+        if listening { ListeningStar(model: model) }
+        else { BuddyView(state: .idle).scaleEffect(1.14).offset(x: -1, y: -1) }
+    }
+}
+
+private struct ListeningStar: View {
+    @ObservedObject var model: BuddyModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        BuddyView(state: .listening, micLevel: model.micLevel * 0.53)
+            .scaleEffect(reduceMotion ? 1.1 : 1.06 + 0.16 * model.micLevel)
+            .shadow(color: .cyan.opacity(0.18 + model.micLevel * 0.55), radius: 5)
+            .offset(x: -1, y: -1)
     }
 }
 
@@ -214,13 +234,16 @@ private struct ConversationBar: View {
     let edit: () -> Void
     var body: some View {
         HStack(spacing: 0) {
+            StarfallEmblem(model: control.model, listening: control.active)
+                .frame(width: 46, height: 46).help("Starfall · 드래그하여 이동")
+            Capsule().fill(.primary.opacity(0.18)).frame(width: 1, height: 18)
             Button(action: edit) {
                 Image(systemName: "keyboard").font(.system(size: 19, weight: .medium))
                     .frame(width: 49, height: 46).contentShape(Rectangle())
             }.buttonStyle(.plain).help("키보드로 입력").accessibilityLabel("키보드로 입력")
             Capsule().fill(.primary.opacity(0.2)).frame(width: 1, height: 17)
             control
-        }.frame(width: 108,height: 50).modifier(BarGlass()).frame(width: 124,height: 68)
+        }.frame(width: 152,height: 50).modifier(BarGlass()).frame(width: 168,height: 68)
     }
 }
 

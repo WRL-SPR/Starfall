@@ -784,7 +784,7 @@ final class AppState: ObservableObject {
         if firstLook, !OnboardingFlow.firstLookAllowed(autoStartBrain: autoStartBrain, brainURL: url.absoluteString,
                                                        sessionOpen: false) {
             status = .off
-            failPending("The first look needs Freefall to start its own brain on this Mac (Settings > Brain).")
+            failPending("The first look needs Starfall to start its own brain on this Mac (Settings > Brain).")
             return
         }
         status = .connecting
@@ -1027,6 +1027,9 @@ final class AppState: ObservableObject {
         s.events.liveTranscript = { [weak self] t in
             guard let self, t.final == true || self.listening || self.live else { return }
             let user = t.role == "user"
+            if user && self.conversation && self.listening && t.final != true {
+                self.detector.updateCaption(t.text)
+            }
             self.subtitle = Caption(title: user ? (t.final == true ? "내 요청" : "듣는 중") : "답변",
                                     text: t.text, point: user ? nil : self.actionPoint)
         }
@@ -1055,7 +1058,7 @@ final class AppState: ObservableObject {
             if n.full != n.short { self?.showProblem(n.full) }
         }
         s.events.clock = { [weak self] c in self?.clock(c) }
-        s.events.log = { NSLog("Freefall: %@", $0) }
+        s.events.log = { NSLog("Starfall: %@", $0) }
     }
 
     /// `replay`: History's "Replay in Dry-run". The title may have been written

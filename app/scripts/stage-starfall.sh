@@ -1,0 +1,23 @@
+#!/bin/bash
+# Reuse a installed Freefall 0.3.1 runtime with matching bundled dependencies.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+source_app="$1"
+dest="$2"
+binary="$3"
+test ! -e "$dest"
+test -f "$binary"
+ditto "$source_app" "$dest"
+cp "$binary" "$dest/Contents/MacOS/Starfall"
+if test -f "$dest/Contents/MacOS/Freefall"; then
+    mv "$dest/Contents/MacOS/Freefall" "$(dirname "$dest")/previous-engine-$$"
+fi
+cp app/Resources/Starfall-Info.plist "$dest/Contents/Info.plist"
+cp app/Resources/Starfall.icns "$dest/Contents/Resources/AppIcon.icns"
+cp LICENSE "$dest/Contents/Resources/Freefall-LICENSE.txt"
+for f in app_status.py brain/loop.py brain/prompt.py server/session.py server/dispatch.py; do
+ cp "src/freefall/$f" "$dest/Contents/Resources/brain/python/lib/python3.13/site-packages/freefall/$f"
+done
+# The upstream embedded runtime ships unchecked precompiled modules.
+runtime="$dest/Contents/Resources/brain/python"
+"$runtime/bin/python3" -m compileall -f -q --invalidation-mode checked-hash "$runtime/lib/python3.13/site-packages/freefall/"{app_status.py,brain/loop.py,brain/prompt.py,server/session.py,server/dispatch.py}

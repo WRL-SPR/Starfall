@@ -6,6 +6,17 @@ struct TurnDetector {
     enum Action { case wait, begin(Data), append, submit, timeout }
     private var lead = Data()
     private var voiced = 0, quiet = 0, samples = 0
+    private var endpoint = 43200
+    // Partial captions affect timing only. The final local transcript alone
+    // becomes a task. Give unfinished Korean clauses time for the next phrase.
+    mutating func updateCaption(_ text: String) {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        if ["열어서", "켜서", "그리고", "다음에", "하고", "해서", "더하기", "빼기", "곱하기", "나누기"].contains(where: words.hasSuffix) {
+            endpoint = 76800
+        } else if ["해줘", "해 줘", "주세요", "보여줘", "열어줘", "알려줘", "알려 줘"].contains(where: words.hasSuffix) {
+            endpoint = 28800
+        } else { endpoint = 43200 }
+    }
     private var noise = 65.0
     private(set) var speaking = false
 
@@ -33,6 +44,6 @@ struct TurnDetector {
             return .begin(lead)
         }
         quiet = power < max(150, noise*1.9) ? quiet + n : 0
-        return quiet >= 43200 ? .submit : .append
+        return quiet >= endpoint ? .submit : .append
     }
 }
