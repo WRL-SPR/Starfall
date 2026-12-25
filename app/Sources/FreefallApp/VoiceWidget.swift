@@ -99,6 +99,60 @@ enum AnswerLayout {
     }
 }
 
+/// One transparent canvas. Only the text capsules and the single close control draw.
+private final class CaptionCanvas: NSView {
+    private var rows: [NSView] = []
+    private var dismissButton: NSView?
+    override var isOpaque: Bool { false }
+
+    func append(_ message: String, dismiss: @escaping () -> Void) {
+        if rows.count == 3 { rows.removeFirst().removeFromSuperview() }
+        let row = NSHostingView(rootView:
+            Text(verbatim: message)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(.white).lineLimit(1).fixedSize()
+                .padding(.horizontal, 15).frame(height: 34)
+                .background(Color.black.opacity(0.72), in: Capsule()))
+        row.wantsLayer = true
+        row.setFrameSize(NSSize(width: ceil(row.fittingSize.width), height: 34))
+        addSubview(row)
+        rows.append(row)
+        if dismissButton == nil {
+            let close = NSHostingView(rootView:
+                Button(action: dismiss) {
+                    Image(systemName: "xmark").font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white).frame(width: 24, height: 24)
+                        .background(Color.black.opacity(0.65), in: Circle())
+                        .frame(width: 30, height: 34).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel(sfText("Dismiss all")).help(sfText("Dismiss all")))
+            close.sizingOptions = []
+            close.setFrameSize(NSSize(width: 30, height: 34))
+            addSubview(close)
+            dismissButton = close
+        }
+    }
+
+    var canvasSize: NSSize {
+        NSSize(width: (rows.map { $0.frame.width }.max() ?? 0) + 72,
+               height: CGFloat(rows.count) * 41 - 7)
+    }
+
+    func arrange() {
+        dismissButton?.setFrameOrigin(NSPoint(x: bounds.maxX - 31, y: bounds.maxY - 34))
+        for (index, row) in rows.reversed().enumerated() {
+            row.setFrameOrigin(NSPoint(x: (bounds.midX - row.frame.width/2).rounded(), y: CGFloat(index) * 41))
+            guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { continue }
+            let rise = CABasicAnimation(keyPath: "position.y")
+            rise.isAdditive = true
+            rise.fromValue = -41
+            rise.toValue = 0
+            rise.duration = 0.24
+            rise.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            row.layer?.add(rise, forKey: "captionRise")
+        }
+    }
+}
+
 private final class OrbPanel: NSPanel {
     var nebula = false
     var editing = false
@@ -245,7 +299,7 @@ final class VoiceWidget {
         let point = caption.point.map { CGPoint(x: $0.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - $0.y) }
         answerScreen = point.flatMap { p in NSScreen.screens.first { $0.frame.contains(p) } } ?? panel.screen ?? NSScreen.main
         guard let frame = answerScreen?.visibleFrame else { return }
-        let lines = AnswerLayout.lines(caption.text, limit: min(620, frame.width - 100))
+        let lines = AnswerLayout.lines(caption.text, limit: min(620, frame.width - 132))
         guard !lines.isEmpty else { return }
         captions.pending.append(contentsOf: lines)
         if nextLine == nil { presentNext() }
@@ -254,27 +308,12 @@ final class VoiceWidget {
     private func presentNext() {
         nextLine = nil
         guard let message = captions.advance() else { return }
-        let lines = captions.visible
-        let view = NSHostingView(rootView:
-            VStack(spacing: 0) {
-                ForEach(lines.indices, id: \.self) { i in
-                    Text(verbatim: lines[i]).font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(Color.white).lineLimit(1).fixedSize().frame(height: 25)
-                }
-            }
-            .padding(.horizontal, 36).padding(.vertical, 8)
-            .frame(minWidth: 200)
-            .background(Color.black.opacity(0.76), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-            .overlay(alignment: .topTrailing) {
-                Button { [weak self] in self?.dismissCaptions() } label: {
-                    Image(systemName: "xmark").font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(Color.white.opacity(0.9)).frame(width: 30, height: 30).contentShape(Rectangle())
-                }.buttonStyle(.plain).padding(4)
-                 .accessibilityLabel(sfText("Dismiss all")).help(sfText("Dismiss all"))
-            })
-        captionPanel.contentView = view
-        captionPanel.setContentSize(view.fittingSize)
+        let canvas = (captionPanel.contentView as? CaptionCanvas) ?? CaptionCanvas(frame: .zero)
+        if captionPanel.contentView !== canvas { captionPanel.contentView = canvas }
+        canvas.append(message) { [weak self] in self?.dismissCaptions() }
+        captionPanel.setContentSize(canvas.canvasSize)
         layoutCaptions()
+        canvas.arrange()
         captionPanel.orderFrontRegardless()
         if !captions.pending.isEmpty {
             let item = DispatchWorkItem { [weak self] in self?.presentNext() }
