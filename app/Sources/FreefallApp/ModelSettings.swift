@@ -88,8 +88,8 @@ struct ModelSettings: View {
                 Text(Self.title(ai)).font(T.body).foregroundStyle(P.ink)
                 Spacer()
                 Text(sfText(ai == .claude && state.agentAccounts[.claude] == .checking ? "Checking…" : used && ready ? "In use" : used ? "In use, not ready" : ready ? "Ready" : "Set up"))
-                    .font(T.caption).foregroundStyle(used && ready ? P.landed : used ? P.cutaway : P.ink3)
-                Image(systemName: used ? "checkmark.circle.fill" : "circle").foregroundStyle(used ? P.canopy : P.ink3)
+                    .font(T.caption).foregroundStyle(used && ready ? P.landedText : used ? P.cutawayText : P.ink2)
+                Image(systemName: used ? "checkmark.circle.fill" : "circle").foregroundStyle(used ? P.canopy : P.ink2)
             }
             .contentShape(Rectangle())
         }
@@ -133,7 +133,7 @@ struct ModelSettings: View {
         if ![.signedIn, .checking].contains(state.agentAccounts[.claude]) {
             VStack(alignment: .leading, spacing: 6) {
                 note(sfText("Install Claude Code and sign in there with your Claude plan, then check again."))
-                Button(sfText("Check again")) { state.lookForModels() }.buttonStyle(LinkButton())
+                Button(sfText("Check again")) { state.lookForModels() }
             }
         }
     }
@@ -149,17 +149,16 @@ struct ModelSettings: View {
                 }
             }
             LabeledContent(sfText("Account")) { Text(state.chatgptAccount ?? sfText("Signed in with ChatGPT.")).foregroundStyle(P.ink2) }
-            HStack(spacing: 14) {
+            HStack(spacing: 8) {
                 Button(sfText("Manage usage")) { NSWorkspace.shared.open(ChatGPTPlan.usagePage) }
                 Button(sfText("Use another account")) { state.signInToChatGPT(another: true) }
                 Button(sfText("Sign out")) { state.signOutOfChatGPT() }
             }
-            .buttonStyle(LinkButton())
         } else {
             note(sfText(ChatGPTPlan.explainer))
         }
         ChatGPTSignInControls(state: state)
-        if state.chatgptSignIn == .unknown { Button(sfText("Check again")) { state.lookForModels() }.buttonStyle(LinkButton()) }
+        if state.chatgptSignIn == .unknown { Button(sfText("Check again")) { state.lookForModels() } }
     }
 
     @ViewBuilder private var ollama: some View {
@@ -168,7 +167,7 @@ struct ModelSettings: View {
             VStack(alignment: .leading, spacing: 6) {
                 note(sfText("Runs on this Mac: free, and the screen is not sent out. Install Ollama, then run this in Terminal to get a model that can see the screen:"))
                 Text(pull).font(T.mono).textSelection(.enabled)
-                HStack(spacing: 14) {
+                HStack(spacing: 8) {
                     Button(sfText("Get Ollama")) { NSWorkspace.shared.open(URL(string: "https://ollama.com/download")!) }
                     Button(sfText("Copy command")) {
                         NSPasteboard.general.clearContents()
@@ -176,7 +175,6 @@ struct ModelSettings: View {
                     }
                     Button(sfText("Check again")) { state.lookForModels() }
                 }
-                .buttonStyle(LinkButton())
             }
         } else {
             let on = Self.inUse(state) == .provider("Local")
@@ -245,9 +243,9 @@ struct ModelSettings: View {
                 }
                 .disabled(!draft.canSave)
             }
-            if draft.saveFailed { Text(sfText("Could not save to Keychain. Try again.")).foregroundStyle(.red) }
+            if draft.saveFailed { Text(sfText("Could not save to Keychain. Try again.")).foregroundStyle(P.cutawayText) }
             if let page = p.keyHint.split(separator: " ").last.flatMap({ URL(string: "https://" + $0) }) {
-                Button(sfText("Get a key")) { NSWorkspace.shared.open(page) }.buttonStyle(LinkButton())
+                Button(sfText("Get a key")) { NSWorkspace.shared.open(page) }
             }
             note(sfText("The key stays in your login Keychain. The provider bills you for what you use."))
         }

@@ -218,8 +218,9 @@ final class AppState: ObservableObject {
     }
 
     private func prepareClaude() -> String? {
+        guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return nil }  // Anthropic may be new
         guard claudeTicket == nil, effectiveMode == .background, forcedMode == nil,
-              disclosureAccepted, status == .connected, session != nil, !live else {
+              status == .connected, session != nil, !live else {
             subtitle = Caption(title: "Claude", text: sfText("Claude Code needs an idle background connection."), point: nil)
             return nil
         }
@@ -228,7 +229,7 @@ final class AppState: ObservableObject {
         let timeout = DispatchWorkItem { [weak self] in
             guard let self, self.claudeTicket == id else { return }
             self.stop()
-            self.subtitle = Caption(title: "Claude", text: sfText("Claude request expired. Check Terminal."), point: nil)
+            self.subtitle = Caption(title: "Claude", text: sfText("Claude did not finish within 5 minutes, so it was stopped."), point: nil)
         }
         claudeTimeout = timeout
         DispatchQueue.main.asyncAfter(deadline: .now() + 300, execute: timeout)
@@ -366,7 +367,7 @@ final class AppState: ObservableObject {
     /// "Play a test reply" (onboarding and Settings > Voice): one fixed line in
     /// the picked voice. No microphone, no brain. The cloud voice sends only
     /// this line to OpenAI, and only with its key saved; otherwise it plays on this Mac.
-    static let testReplyText = "Hi, I'm Freefall. Hold the talk keys and tell me what to do."
+    static let testReplyText = "Hi, I'm Starfall. Hold the talk keys and tell me what to do."
     var testVoice: SpeechEngine?
 
     func playTestReply(_ text: String = AppState.testReplyText) {
@@ -687,13 +688,15 @@ final class AppState: ObservableObject {
 
     /// Who receives data: the model's company, the Live model's (only while
     /// Live is on), OpenAI when its key is saved (speech-to-text and the
-    /// safety check), and whoever the connected brain reported it uses.
+    /// safety check), whoever the connected brain reported it uses, and
+    /// Anthropic while Claude takes the widget's requests.
     func recipients(includeLive: Bool) -> [String] {
-        Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? LiveProviders.forApp(liveProvider) : nil,
+        let all = Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? LiveProviders.forApp(liveProvider) : nil,
                               openAIKey: KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localBaseURL,
                               voiceLocal: voiceStaysLocal, decider: deciderSpec,
                               brainSpecs: brainReportsSpecs,
                               baseURL: { self.brainBaseURL(vendor: $0) })
+        return claudeWidget && !all.contains("Anthropic") ? all + ["Anthropic"] : all
     }
 
     /// Where the Local (Ollama) model runs, as the brain will read it.
@@ -728,7 +731,7 @@ final class AppState: ObservableObject {
     }
 
     var disclosureText: String {
-        Disclosure.firstRun(recipients: shownRecipients, voiceLocal: voiceStaysLocal, memoryOn: companion.memoryEnabled)
+        Disclosure.firstRun(recipients: shownRecipients, voiceLocal: voiceStaysLocal, memoryOn: companion.memoryEnabled, words: sfText)
     }
 
     /// The app Private mode shares, nil when none is picked.
@@ -866,7 +869,7 @@ final class AppState: ObservableObject {
             return
         }
         guard let url = BrainLaunch.sessionURL(brainURL) else {
-            let why = "Enter a valid ws:// or wss:// address in Settings > Brain."
+            let why = "Enter a valid ws:// or wss:// address in Settings > Models > Brain."
             status = .unreachable(why)
             brainNote = why
             failPending(why)
@@ -876,7 +879,7 @@ final class AppState: ObservableObject {
         if firstLook, !OnboardingFlow.firstLookAllowed(autoStartBrain: autoStartBrain, brainURL: url.absoluteString,
                                                        sessionOpen: false) {
             status = .off
-            failPending("The first look needs Starfall to start its own brain on this Mac (Settings > Brain).")
+            failPending("The first look needs Starfall to start its own brain on this Mac (Settings > Models > Brain).")
             return
         }
         status = .connecting
@@ -1579,7 +1582,7 @@ final class AppState: ObservableObject {
 
     func beginConversation() {
         guard !listening, !live, !conversation, status == .connected, voiceKeptLocal else {
-            subtitle = Caption(title: "대화", text: voiceKeptLocal ? "연결을 확인하고 있습니다. 잠시 뒤 다시 눌러 주세요." : "설정 > 음성에서 이 Mac의 음성 인식을 골라 주세요.", point: nil)
+            subtitle = Caption(title: "대화", text: sfText(voiceKeptLocal ? "Checking the connection. Press again in a moment." : "Choose speech recognition on this Mac in Settings > Voice."), point: nil)
             return
         }
         conversation = true
@@ -1893,7 +1896,7 @@ final class AppState: ObservableObject {
             if t.state != "done" || !answered {
                 let ok = t.state == "done"
                 subtitle = Caption(title: ok ? "답변" : "작업 중단",
-                                   text: t.notes?.last ?? (ok ? "작업이 끝났어요." : "완료하지 못했어요."),
+                                   text: t.notes?.last ?? sfText(ok ? "The task is done." : "The task was not finished."),
                                    point: actionPoint)
             }
         }

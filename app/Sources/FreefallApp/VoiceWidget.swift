@@ -505,7 +505,7 @@ private struct NebulaControl: View {
             }
         }.buttonStyle(.plain)
          .onHover { flag.hovering = $0 }
-         .accessibilityLabel(title).help(canStop ? title + " · 클릭하여 중지" : title)
+         .accessibilityLabel(title).help(canStop ? title + " · " + sfText("Click to stop") : title)
     }
 }
 

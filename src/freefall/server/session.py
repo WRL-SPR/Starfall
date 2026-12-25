@@ -47,7 +47,7 @@ from ..typed_text import scrub as scrub_typed
 from ..elements import ControlsUnderClick, ElementStore, claude_controls, claude_shortcuts, parse_table
 from ..open_links import link_error
 from ..types import Frame
-from .dispatch import LEFT_TO_USER, DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
+from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, in_language_of, scripted
 from . import claude_code, routines
 from .. import calculator
 from ..brain.loop import browser_lookup_request
@@ -302,7 +302,8 @@ class ClaudeTalk:
         return "The conversation so far, for reference only:\n" + "\n".join(before) + "\n\nThe request now:\n" + text
 
     def answered(self, text):
-        self.turns[-1][0], self.turns[-1][2] = time.monotonic(), text
+        if self.turns:  # none when Memory was cleared meanwhile
+            self.turns[-1][0], self.turns[-1][2] = time.monotonic(), text
 
 
 class WidgetRequest:
@@ -383,7 +384,8 @@ class Session:
         self.widget_last = None  # the terminal that read the last request
         self.widget_back = 0.0  # until then widget_last is expected to wait again
         self.widget_handoff = None
-        self.claude_left = False  # its last step was a payment or password: the user's to do
+        self.claude_left = ""  # why its last step was not carried out: a payment or password, or a second send
+        self.claude_stepping = False  # the lines being run now are its own (dispatch.never_asks)
         self.claude_view = None  # the numbered controls it last got
         self.claude_talk = ClaudeTalk()
         self.claude_app = None  # the name of the app it last looked at
@@ -899,7 +901,11 @@ class Session:
                 self.claude_log("answer", began)
         except Exception as exc:
             log(f"claude code: {type(exc).__name__}: {redact(str(exc))[:300]}")
-            text = "Claude Code가 요청을 마치지 못했습니다. " + redact(str(exc))[:300]
+            if isinstance(exc, TimeoutError):
+                minutes = WIDGET_REQUEST_S // 60
+                text = in_language_of(item.text, f"Claude가 {minutes}분 안에 끝내지 못해 멈췄습니다.", f"Claude did not finish within {minutes} minutes, so it was stopped.")
+            else:
+                text = in_language_of(item.text, "Claude Code가 요청을 마치지 못했습니다. ", "Claude Code did not finish the request. ") + redact(str(exc))[:300]
         if self.widget_request is not item:
             return
         self.widget_request = None
@@ -990,13 +996,17 @@ class Session:
                 # a later one may find something else under its point.
                 b.elements = await self.claude_controls(line, self.claude_view if numbered or n == 0 else None)
                 self.widget_item(args)
-                began, self.claude_left = time.monotonic(), False
-                await b.raw([line])
+                began, self.claude_left = time.monotonic(), ""
+                self.claude_stepping = True
+                try:
+                    await b.raw([line])
+                finally:
+                    self.claude_stepping = False
                 last = b.timings[-1].extra if b.timings else {}
                 self.claude_log("step", began, kind="link" if "://" in line else line.split()[0], numbered=numbered,
                                 verdict=last.get("verdict"), error=str(last.get("error"))[:60])
                 if last.get("error") or last.get("verdict") == "deny":
-                    return dict(done=n, failed=written, why=LEFT_TO_USER if self.claude_left else redact(str(last.get("error") or "refused"))[:300])
+                    return dict(done=n, failed=written, why=self.claude_left or redact(str(last.get("error") or "refused"))[:300])
             return dict(done=len(lines))
 
         # The widget shows acting apart from thinking: back to Thinking as soon
@@ -1145,7 +1155,8 @@ class Session:
             # It moved on without an answer. Say so now: the app would show
             # Thinking and refuse new requests until this one expired.
             self.widget_request = None
-            text = "Claude가 답변을 보내지 않고 요청을 마쳤습니다. 터미널을 확인해 주세요."
+            text = in_language_of(item.text, "Claude가 답변을 보내지 않고 요청을 마쳤습니다. 터미널을 확인해 주세요.",
+                                  "Claude ended the request without an answer. Check Terminal.")
             await self.emit("starfall.widget", role="answer:" + item.ticket, text=text, final=True)
         elif item and not item.read.is_set() and item.offered == listener:
             return dict(ticket=item.ticket)  # held for it while it was between two waits
@@ -1341,6 +1352,7 @@ class Session:
                 self.memory = text.strip()
                 if not self.memory:  # Memory turned off or cleared: forget the earlier tasks too
                     self._history.clear()
+                    self.claude_talk.turns.clear()
             case "answer.insert":
                 await self.insert_answer(d.get("text"))
             case "draw.event":

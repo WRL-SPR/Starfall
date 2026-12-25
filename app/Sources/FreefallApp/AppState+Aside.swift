@@ -108,11 +108,11 @@ extension AppState {
         case .stop: stop(); return
         case .addTo where sentAt != nil && !workActed: replaceRequest([lastRequest, words].filter { !$0.isEmpty }.joined(separator: " ")); return
         case .instead where sentAt != nil:
-            replaceRequest(words + (lastRequest.isEmpty ? "" : "\n(\"\(lastRequest)\" 작업 도중에 한 말입니다. 이미 끝난 부분은 되풀이하지 마세요.)"))
+            replaceRequest(words + (lastRequest.isEmpty ? "" : "\n" + String(format: sfText("(Said while \"%@\" was being worked on. Do not repeat what is already done.)"), lastRequest)))
             return
         case .addTo, .instead, .next:  // what is already being done is finished first
             nextRequest = [nextRequest, words].compactMap { $0 }.joined(separator: "\n")
-            if sentAt != nil { subtitle = Caption(title: "진행", text: "이어서 할 일로 받았습니다: \(words)", point: nil) }
+            if sentAt != nil { subtitle = Caption(title: "진행", text: String(format: sfText("Taken as the next thing to do: %@"), words), point: nil) }
         }
         if sentAt == nil { continueConversation() }  // the work ended while this was being said
     }
