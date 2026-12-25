@@ -1,6 +1,39 @@
 import AppKit
 import SwiftUI
 
+/// The same tip (2, 1) is used for the layer sprite and the working overlay.
+private struct StarfallPointer: View {
+    static let tip = CGPoint(x: 2, y: 1)
+    static let size = CGSize(width: 22, height: 26)
+    var body: some View {
+        let path = Path { p in
+            p.move(to: Self.tip)
+            p.addLine(to: CGPoint(x: 3.7, y: 17.4))
+            p.addQuadCurve(to: CGPoint(x: 5.5, y: 18), control: CGPoint(x: 3.9, y: 19.6))
+            p.addLine(to: CGPoint(x: 8.3, y: 14.4))
+            p.addQuadCurve(to: CGPoint(x: 10.6, y: 13.1), control: CGPoint(x: 9.1, y: 13.1))
+            p.addLine(to: CGPoint(x: 16.5, y: 12.9))
+            p.addQuadCurve(to: CGPoint(x: 17, y: 11.2), control: CGPoint(x: 18.8, y: 12.9))
+            p.closeSubpath()
+        }
+        ZStack {
+            // A short, static wake stays behind the notch, never over the hotspot.
+            ZStack {
+                Ellipse().fill(LinearGradient(colors: [.cyan.opacity(0.86), .indigo.opacity(0.65), .clear],
+                                              startPoint: .top, endPoint: .bottom))
+                    .frame(width: 9, height: 18).blur(radius: 1.9)
+                Ellipse().fill(LinearGradient(colors: [.white.opacity(0.88), .cyan.opacity(0.56), .clear],
+                                              startPoint: .top, endPoint: .bottom))
+                    .frame(width: 3, height: 13).blur(radius: 0.95).offset(y: -1.5)
+            }.rotationEffect(.degrees(-34)).position(x: 12.5, y: 17.5)
+            path.stroke(.white, style: StrokeStyle(lineWidth: 2.5, lineJoin: .round))
+            path.fill(LinearGradient(colors: [Color(red: 0.05, green: 0.64, blue: 1), .indigo],
+                                     startPoint: .topLeading, endPoint: .bottom))
+        }.frame(width: Self.size.width, height: Self.size.height)
+         .shadow(color: .black.opacity(0.34), radius: 1, y: 1)
+    }
+}
+
 /// Transparent panel covering one screen at screen-saver level. Click-through
 /// everywhere except over a pill (stop, cancel, now): `OverlayController`
 /// turns mouse events on only while the pointer is over one. Never activates
@@ -30,7 +63,7 @@ final class OverlayPanel: NSPanel {
             let surface = NSView(frame: CGRect(origin: .zero, size: size))
             surface.layer = CALayer()
             surface.wantsLayer = true
-            let icon = NSHostingView(rootView: BuddyView(state: .idle).frame(width: 56, height: 56))
+            let icon = NSHostingView(rootView: StarfallPointer().frame(width: 56, height: 56))
             icon.frame = CGRect(x: 0, y: 0, width: 56, height: 56)
             icon.wantsLayer = true
             surface.addSubview(icon)
@@ -47,16 +80,14 @@ final class OverlayPanel: NSPanel {
         guard let layer = sprite, renderedTime != model.pose.time || layer.isHidden == model.visible else { return }
         renderedTime = model.pose.time
         let tip = model.pose.tip
-        let center = CGPoint(x: tip.x - origin.x + 11,
-                             y: size.height - (tip.y - origin.y + 11) + 1.5 * model.pose.breath)
+        let center = CGPoint(x: tip.x - origin.x + 9,
+                             y: size.height - (tip.y - origin.y + 12))
         let hidden = !model.visible || !CGRect(origin: .zero, size: size).insetBy(dx: -32, dy: -32).contains(center)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if layer.isHidden != hidden { layer.isHidden = hidden }
         if !hidden {
-            let scale = 1 + 0.035 * model.pose.breath
-            layer.setAffineTransform(CGAffineTransform(translationX: center.x - 28, y: center.y - 28)
-                .scaledBy(x: scale, y: scale))
+            layer.setAffineTransform(CGAffineTransform(translationX: center.x - 28, y: center.y - 28))
         }
         CATransaction.commit()
     }
@@ -125,22 +156,6 @@ struct OverlayRootView: View {
         ZStack(alignment: .topLeading) {
             Color.clear
             if !model.ink.isEmpty { InkLayer(inks: model.ink, origin: origin, time: pose.time) }
-            if !pose.trail.isEmpty && !Theme.Motion.reduce {
-                Canvas { ctx, _ in
-                    var previous = tip
-                    for d in pose.trail {
-                        let p = local(d.point)
-                        var streak = Path()
-                        streak.move(to: previous)
-                        streak.addLine(to: p)
-                        let tint = d.alpha > 0.27 ? Theme.Palette.canopyHi : Theme.Palette.canopyDeep
-                        ctx.stroke(streak, with: .color(tint.opacity(d.alpha * 1.45)),
-                                   style: StrokeStyle(lineWidth: d.size * 0.78, lineCap: .round))
-                        previous = p
-                    }
-                }
-                .allowsHitTesting(false)
-            }
             if let r = model.ripple {
                 let k = max(0, (pose.time - r.time) / 0.6)
                 StarfallSpark().stroke(Theme.Palette.canopyHi, lineWidth: 1.6)
@@ -151,11 +166,9 @@ struct OverlayRootView: View {
                     .allowsHitTesting(false)
             }
             if model.visible && onThisScreen {
-                BuddyView(state: .working, micLevel: 0, time: pose.time, breath: 0,
-                          burst: model.burstStart.map { pose.time - $0 })
-                    .scaleEffect(1.22 * pose.scale, anchor: UnitPoint(x: 3.0 / 28, y: 3.0 / 28))
-                    .rotationEffect(.degrees(pose.tilt * 0.35), anchor: UnitPoint(x: 3.0 / 28, y: 3.0 / 28))
-                    .position(x: tip.x - 3 + 14 + pose.shake, y: tip.y - 3 + 14)
+                StarfallPointer()
+                    .scaleEffect(pose.scale, anchor: UnitPoint(x: 2.0 / 22, y: 1.0 / 26))
+                    .position(x: tip.x + 9, y: tip.y + 12)
                     .allowsHitTesting(false)
                 if let b = model.bubble {
                     let flip = center.x + 24 + 240 > size.width
