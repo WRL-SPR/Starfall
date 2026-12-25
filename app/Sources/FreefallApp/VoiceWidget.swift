@@ -201,12 +201,8 @@ final class VoiceWidget {
                                       size: CGSize(width: width, height: CGFloat(cards.count) * 42))
         for (i, card) in cards.reversed().enumerated() {
             let origin = CGPoint(x: (block.midX - card.frame.width / 2).rounded(), y: block.minY + CGFloat(i) * 42)
-            if card.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                NSAnimationContext.runAnimationGroup { context in
-                    context.duration = 0.2
-                    card.animator().setFrameOrigin(origin)
-                }
-            } else { card.setFrameOrigin(origin) }
+            // NSWindow's animator proxy can ignore setFrameOrigin on borderless panels.
+            card.setFrame(CGRect(origin: origin, size: card.frame.size), display: true)
         }
     }
 
