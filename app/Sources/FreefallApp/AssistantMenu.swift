@@ -84,7 +84,7 @@ enum AssistantMenu {
                     picture.scale = 2
                     return picture.nsImage
                 }
-                item.image?.isTemplate = c.mark == .chatgpt || c.mark == .local  // drawn in the menu's own text colour
+                item.image?.isTemplate = c.mark == .local  // drawn in the menu's own text colour
                 menu.addItem(item)
             }
             if group.contains(where: { $0.mark == .chatgpt }) {

@@ -91,7 +91,9 @@ changes, so every change goes through the same steps:
   credentials. No answer within 60 s means no, a client with no screen
   answers no unless told otherwise, and Space or Return asks when Freefall
   cannot tell what it would press. Quitting an app or closing a window or
-  tab asks even with confirmations off. Details: [SECURITY.md](SECURITY.md).
+  tab asks even with confirmations off. Only a user's own request in the Mac
+  app on a ChatGPT or Claude plan runs without asking, and it leaves payments,
+  signatures and passwords to the user. Details: [SECURITY.md](SECURITY.md).
 
 ## Rules
 
