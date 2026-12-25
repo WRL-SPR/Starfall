@@ -4,10 +4,21 @@ import re
 from .instant import InstantError
 
 OPS = {'더하기': '+', '빼기': '-', '곱하기': '×', '나누기': '÷'}
-NUM = r'(?:0|[1-9][0-9]{0,4}|[일이삼사오육칠팔구십백천]{1,7})'
+# Whisper sometimes emits mixed forms like "20셋". Restrict conversion
+# to a complete arithmetic request, with exactly one unit after a round ten.
+ONES = "하나 둘 셋 넷 다섯 여섯 일곱 여덟 아홉".split()
+TENS = "열 스물 서른 마흔 쉰 예순 일흔 여든 아흔".split()
+NATIVE = {w: i for i, w in enumerate(ONES, 1)}
+for i, tens in enumerate(TENS, 1):
+    NATIVE[tens] = 10 * i
+    for j, unit in enumerate(ONES, 1):
+        NATIVE[tens + unit] = NATIVE[str(i * 10) + unit] = 10 * i + j
+NUM = r'(?:0|[1-9][0-9]{0,4}|[일이삼사오육칠팔구십백천]{1,7}|' + '|'.join(NATIVE) + ')'
 
 
 def number(word):
+    if word in NATIVE:
+        return NATIVE[word]
     if word.isascii():
         return int(word)
     total, digit, previous = 0, 0, 10000

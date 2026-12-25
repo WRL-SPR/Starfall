@@ -84,3 +84,13 @@ def test_verified_calculation():
         assert await calculate(brain, '계산기에서 47+36 계산해줘') == '47 + 36 = 83'
         assert not steps
     asyncio.run(run())
+
+
+def test_spoken_korean_numbers():
+    from freefall.calculator import parse
+    for phrase in ("계산기에서 20셋 더하기 19 계산해줘.", "계산기에서 스물셋 더하기 열아홉 계산해 줘",
+                   "계산기에서 스물 셋 더하기 10아홉 계산해줘"):
+        assert parse(phrase) == ("23", "+", "19", "42")
+    assert parse("계산기에서 아흔아홉 빼기 여든둘을 계산해줘")[-1] == "17"
+    for text in ("21셋", "100셋", "스물셋넷", "20,셋,전송"):
+        assert parse(f"계산기에서 {text} 더하기 19 계산해줘") is None
