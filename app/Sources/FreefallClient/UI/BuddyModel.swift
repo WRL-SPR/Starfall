@@ -283,6 +283,10 @@ public final class BuddyModel: ObservableObject {
         flightRipples = false
     }
 
+    /// Seconds per flight while targets follow each other within a second.
+    static let runFlight = 0.12
+    private var lastFlyAt = -Double.infinity
+
     /// Fly the tip to a global point; `then` runs 50 ms after landing (the click).
     public func fly(to target: CGPoint, then: (() -> Void)? = nil) {
         let t = Self.now
@@ -296,6 +300,10 @@ public final class BuddyModel: ObservableObject {
             return
         }
         flight = Flight.plan(from: pose.tip, to: target, at: t)
+        // Actions do not wait for the flight: in a quick run a full-length one
+        // would land, and ripple, well after the press it shows.
+        if t - lastFlyAt < 1 { flight?.duration = Self.runFlight }
+        lastFlyAt = t
         if let then, let f = flight { landing.append((f.startTime + f.duration + 0.05, then)) }
     }
 

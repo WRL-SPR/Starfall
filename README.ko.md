@@ -18,7 +18,7 @@
 
 <img align="right" src="assets/starfall-icon.png" width="108" alt="Starfall 앱 아이콘">
 
-**Starfall**은 음성이나 글로 Mac 앱을 조작하는 무료 오픈소스 베타입니다. 오픈소스 화면·음성 에이전트 [Freefall](https://github.com/walidboulanouar/freefall) 0.3.1을 바탕으로 만들었습니다. 위젯에 “계산기에서 8 더하기 9를 계산해 줘”라고 요청하면 작업 포인터가 계산기 버튼을 누르고, 결과는 하단 자막에 표시됩니다.
+**Starfall**은 음성이나 글로 Mac 앱을 조작하는 무료 오픈소스 베타입니다. 오픈소스 화면·음성 에이전트 [Freefall](https://github.com/walidboulanouar/freefall) 0.3.1을 바탕으로 만들었습니다. 위젯에 “맥 단축키 목록을 찾아 줘”라고 말하면 Apple 공식 안내 페이지를 찾아 브라우저에 열고, 결과를 화면 아래 자막으로 알려 줍니다. 클릭이 필요한 작업에서는 별도의 작업 포인터가 누르는 위치를 보여 줍니다.
 
 ### 목표
 

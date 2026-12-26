@@ -17,7 +17,7 @@
 
 <img align="right" src="assets/starfall-icon.png" width="108" alt="Starfall 应用图标">
 
-**Starfall** 是一款免费的开源测试版应用，可以用语音或文字操作 Mac 应用。它基于开源的屏幕与语音智能体 [Freefall](https://github.com/walidboulanouar/freefall) 0.3.1。对小组件说“用计算器算 8 加 9”，一个单独的指针就会按下计算器的按钮，结果显示在屏幕底部的字幕中。
+**Starfall** 是一款免费的开源测试版应用，可以用语音或文字操作 Mac 应用。它基于开源的屏幕与语音智能体 [Freefall](https://github.com/walidboulanouar/freefall) 0.3.1。对小组件说“帮我找 Mac 键盘快捷键列表”，它就会找到 Apple 官方说明页面，在浏览器中打开，并用屏幕底部的字幕告诉你结果。需要点击时，一个单独的指针会显示点击的位置。
 
 目标是让每个人都能**用已经订阅的方案或本地 LLM**，轻松、快速地操作电脑。Windows 和 Linux 的代码来自原项目，Starfall 只在 Mac 上做过验证。
 

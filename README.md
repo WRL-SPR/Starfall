@@ -19,7 +19,7 @@
 
 <img align="right" src="assets/starfall-icon.png" width="108" alt="Starfall app icon">
 
-**Starfall** is a free, open source beta that controls Mac apps from what you say or type. It is based on [Freefall](https://github.com/walidboulanouar/freefall) 0.3.1, an open source screen and voice agent. Ask the widget to "add 8 and 9 in Calculator": a separate pointer presses the calculator's buttons, and the result appears as a caption at the bottom of the screen.
+**Starfall** is a free, open source beta that controls Mac apps from what you say or type. It is based on [Freefall](https://github.com/walidboulanouar/freefall) 0.3.1, an open source screen and voice agent. Tell the widget "find Apple's list of Mac keyboard shortcuts": it looks for the page, opens it in your browser and says so in a caption at the bottom of the screen. When a task needs clicks, a separate pointer shows where they go.
 
 ### Goal
 

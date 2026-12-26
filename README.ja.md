@@ -17,7 +17,7 @@
 
 <img align="right" src="assets/starfall-icon.png" width="108" alt="Starfallのアプリアイコン">
 
-**Starfall**は、声や文字でMacのアプリを操作する無料のオープンソースベータ版です。オープンソースの画面・音声エージェント[Freefall](https://github.com/walidboulanouar/freefall) 0.3.1をもとにしています。ウィジェットに「計算機で8足す9を計算して」と頼むと、専用のポインタが計算機のボタンを押し、結果が画面下の字幕に表示されます。
+**Starfall**は、声や文字でMacのアプリを操作する無料のオープンソースベータ版です。オープンソースの画面・音声エージェント[Freefall](https://github.com/walidboulanouar/freefall) 0.3.1をもとにしています。ウィジェットに「Macのキーボードショートカット一覧を探して」と頼むと、Apple公式の案内ページを探してブラウザで開き、結果を画面下の字幕で知らせます。クリックが必要な作業では、専用のポインタが押す位置を示します。
 
 **すでに契約しているプランやローカルLLMで**、誰でも簡単にすばやくコンピュータを操作できるようにすることが目標です。WindowsとLinux用のコードは元のプロジェクトのもので、StarfallはMacでのみ確認しています。
 

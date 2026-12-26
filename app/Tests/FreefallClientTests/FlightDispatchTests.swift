@@ -57,6 +57,21 @@ import Testing
         #expect(done.count == 1 && s.executor.postedCount == 0)
     }
 
+    /// Calculator keys are pressed about 70 ms apart: the Drop keeps up with
+    /// them instead of reaching "=" half a second after the result shows.
+    @MainActor @Test func aQuickRunOfTargetsIsNotShownLate() throws {
+        guard !Theme.Motion.reduce else { return }
+        let m = OverlayController().model
+        m.advance(pointer: .zero)
+        m.fly(to: CGPoint(x: 900, y: 500))
+        #expect(try #require(m.flight).duration >= 0.3, "a lone action still glides")
+        m.fly(to: CGPoint(x: 950, y: 500))
+        let last = try #require(m.flight)
+        #expect(last.duration <= 0.15)
+        m.advance(pointer: .zero, now: last.startTime + 0.15)
+        #expect(m.flight == nil && m.ripple?.point == CGPoint(x: 950, y: 500))
+    }
+
     /// `computer.safety.started` with a target flies the Drop there while the
     /// gate decides, and posts nothing; without a target, or after Stop, it stays put.
     @MainActor @Test func gateStartFliesToTheTargetAndPostsNothing() async throws {
