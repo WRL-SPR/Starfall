@@ -1,164 +1,184 @@
+
 ![Starfall — Voice and text for your Mac](assets/starfall-banner.svg)
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14 이상">
-  <a href="https://github.com/walidboulanouar/freefall/tree/v0.3.1"><img src="https://img.shields.io/badge/based%20on-Freefall%200.3.1-6b5bff" alt="Freefall 0.3.1 기반"></a>
+  <a href="README.md">English</a> · <a href="README.ko.md">한국어</a> · <a href="README.ja.md">日本語</a> · <a href="README.zh-CN.md">简体中文</a>
 </p>
-
-<p align="center"><b>이미 구독한 AI로, 말하면 바로 움직이는 Mac 비서입니다.</b></p>
 
 <p align="center">
-  <a href="#설치">설치</a> · <a href="#동작-방식">동작 방식</a> · <a href="#기능">기능</a> · <a href="#모델-선택">모델 선택</a> · <a href="#안전">안전</a> · <a href="#개발">개발</a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14+">
+  <a href="https://github.com/walidboulanouar/freefall/tree/v0.3.1"><img src="https://img.shields.io/badge/based%20on-Freefall%200.3.1-6b5bff" alt="Based on Freefall 0.3.1"></a>
 </p>
 
-<img align="right" src="assets/starfall-icon.png" width="108" alt="Starfall 앱 아이콘">
+<p align="center"><b>A Mac assistant that acts the moment you ask, on the AI plan you already pay for.</b></p>
 
-**Starfall**은 음성이나 글로 Mac 앱을 조작하는 개인용 베타입니다. 오픈소스 화면·음성 에이전트 [Freefall](https://github.com/walidboulanouar/freefall) 0.3.1을 바탕으로 만들었습니다. 위젯에 “계산기에서 8 더하기 9를 계산해 줘”라고 요청하면 작업 포인터가 계산기 버튼을 누르고, 결과는 하단 자막에 표시됩니다.
+<p align="center">
+  <a href="#install">Install</a> · <a href="#how-it-works">How it works</a> · <a href="#features">Features</a> · <a href="#choose-a-model">Models</a> · <a href="#safety">Safety</a> · <a href="#development">Development</a>
+</p>
 
-### 목표
+<img align="right" src="assets/starfall-icon.png" width="108" alt="Starfall app icon">
 
-누구나 **이미 구독한 요금제나 로컬 LLM으로** 컴퓨터를 편하고 빠르게 조작하게 하는 것이 목표입니다. 다른 제품을 이기려는 프로젝트가 아닙니다.
+**Starfall** is a free, open source beta that controls Mac apps from what you say or type. It is based on [Freefall](https://github.com/walidboulanouar/freefall) 0.3.1, an open source screen and voice agent. Tell the widget "find Apple's list of Mac keyboard shortcuts": it looks for the page, opens it in your browser and says so in a caption at the bottom of the screen. When a task needs clicks, a separate pointer shows where they go.
 
-- **빠르고 정확하게.** 지연 시간을 줄여 OpenAI Skydive에 가까운 조작 경험을 지향합니다.
-- **적게 쓰면서.** 작업에 드는 토큰을 줄입니다.
-- **쓰던 것으로.** 특정 구독 하나에 묶이지 않고 ChatGPT, Claude, 로컬 LLM 등 여러 에이전트를 골라 씁니다. 화면 조작을 공식 지원하는 Claude의 계정 연동도 이를 위한 것입니다.
+### Goal
 
-아직 베타이며, 속도와 토큰 사용량은 계속 줄여 가는 중입니다.
+Anyone should be able to control their computer easily and quickly **with a plan they already pay for, or with a local LLM**. The project is not trying to beat another product.
 
-| Freefall에서 이어받은 것 | Starfall에서 더하거나 바꾼 것 |
+- **Fast and accurate.** It aims for low latency and a feel close to OpenAI Skydive.
+- **Light on usage.** It cuts the tokens each task takes.
+- **With what you have.** It is not tied to one plan: choose ChatGPT, Claude, a local LLM or another agent.
+
+It is still a beta, and work on speed and token use continues.
+
+| From Freefall | Added or changed in Starfall |
 | --- | --- |
-| 화면 캡처, 작업 엔진, 명령 문법, 안전 검사, MCP 서버 | 화면 위 위젯, 음성에 반응하는 성운 애니메이션, 하단 자막 |
-| 네 가지 조작 모드와 여러 모델 제공자 | 한국어와 영어 화면 |
-| ChatGPT 구독 연결 (Codex 방식) | OpenAI 공식 로그인을 통한 ChatGPT 구독 연결, Claude Code를 통한 Claude 구독 연결 |
+| Screen capture, task engine, command grammar, safety checks, MCP server | On-screen widget, a nebula animation that follows your voice, captions |
+| Four control modes and many model providers | Korean and English interface |
+| ChatGPT plan through Codex | ChatGPT plan through OpenAI's official sign-in, Claude plan through Claude Code |
 
-Windows와 Linux용 코드는 원본에서 가져온 상태이며, Starfall은 Mac에서만 확인합니다.
+The Windows and Linux code comes from the original. Starfall is only checked on the Mac.
 
-## 설치
+## Install
 
-현재 저장소는 **개발용 소스**이며 내려받을 수 있는 설치 파일은 없습니다. 원본의 설치 명령과 DMG는 Starfall이 아니라 Freefall을 설치합니다. 처음 빌드하는 경우 [개발](#개발)에서 필요한 런타임과 서명 조건을 먼저 확인하세요.
+You need **Apple silicon (M1 or later) and macOS 14 or later**. It does not run on Intel Macs.
 
-앱을 설치했다면 아래 순서로 시작합니다.
+1. Download `Starfall-…-arm64.dmg` from [Releases](https://github.com/WRL-SPR/Starfall/releases).
+2. Open the DMG and drag **Starfall** to the **Applications** folder.
+3. Open Starfall. The first time, macOS blocks it as an app from an unidentified developer. Close the warning, go to **System Settings → Privacy & Security**, click **Open Anyway** near the bottom, and confirm.
 
-1. 메뉴 막대의 별을 우클릭해 **설정 → 일반**에서 화면 언어와 위젯 위치를 선택합니다.
-2. **설정 → 음성**에서 로컬 음성 모델을 준비합니다. 한국어 인식 언어는 화면 언어와 별도로 고를 수 있습니다.
-3. **설정 → 모델**에서 요청을 처리할 모델을 선택합니다. 위젯의 모델 아이콘을 눌러 바꿀 수도 있습니다.
-4. 위젯을 클릭해 글을 입력하거나 마이크를 눌러 말합니다. 음성 단축키는 **설정 → 단축키**에서 확인합니다. 마이크로 시작한 대화는 답변이 끝날 때마다 다시 듣기 시작하고, 위젯을 누르거나 Esc를 두 번 누르거나 “그만”이라고 말하면 끝납니다. macOS 기본 음성 인식을 쓰면 작업 중에도 듣습니다. 이때 한 말은 하던 일을 마친 뒤 이어서 처리하고, “아니,”로 시작하면 바로 바꿉니다. 대화 중에는 다른 앱의 소리가 나올 때 “스타폴”로 시작하는 말만 받습니다.
+The warning appears because the app is not signed with a paid Apple developer certificate or notarized by Apple. Only open files you downloaded from the Releases page above. To check that a file is the original, run `shasum -a 256 <file>` in Terminal and compare the result with the value in the release.
 
-| 권한 | 쓰는 곳 |
+There are no automatic updates. To update, download the new version and replace the app the same way. The original project's install command and DMG install Freefall, not Starfall.
+
+### First setup
+
+1. Right-click the star in the menu bar, open **Settings → General**, and choose the interface language and the widget's position.
+2. In **Settings → Voice**, set up a local speech model. The language you speak is a separate choice from the interface language.
+3. In **Settings → Models**, choose the model that handles your requests. You can also click the model icon in the widget.
+4. Click the widget to type, or press the microphone to talk. The voice shortcut is in **Settings → Shortcuts**. A conversation started with the microphone listens again after each answer; click the widget, press Esc twice or say "stop" to end it. With macOS speech recognition it also listens while it works: what you say then is handled after the current task, and starting with "no," changes the task right away. While another app plays sound during a conversation, it only takes words that start with "Starfall".
+
+| Permission | Used for |
 | --- | --- |
-| 화면 기록 | 모델에 보낼 화면 |
-| 앱 제어(손쉬운 사용) | 버튼 누르기, 입력창 선택, 글 입력 |
-| 마이크 | 음성 요청 |
+| Screen Recording | The screen sent to the model |
+| Accessibility | Pressing buttons, choosing text fields, typing |
+| Microphone | Voice requests |
 
-권한은 터미널이 아니라 **Starfall**에 주어야 합니다. 화면 기록을 허용한 뒤에는 앱을 종료하고 다시 여세요.
+Give these permissions to **Starfall**, not to Terminal. After allowing Screen Recording, quit the app and open it again.
 
-## 동작 방식
+## How it works
 
 ```mermaid
 flowchart LR
-    W[위젯<br/>음성 또는 글] --> P
-    S[화면<br/>바뀐 부분만 전송] --> P
-    P[모델<br/>한 줄에 명령 하나] --> G
-    G[안전 검사<br/>규칙, 위험도, 확인] --> E[실행<br/>누르기와 입력]
-    E --> M[Mac 앱]
-    M -->|새 화면| S
-    U[Esc 두 번 또는 위젯] -.->|중지| E
+    W[Widget<br/>voice or text] --> P
+    S[Screen<br/>only what changed] --> P
+    P[Model<br/>one command per line] --> G
+    G[Safety check<br/>rules, risk, confirmation] --> E[Run<br/>clicks and typing]
+    E --> M[Mac app]
+    M -->|new screen| S
+    U[Esc twice or the widget] -.->|stop| E
 ```
 
-macOS 앱(Swift)이 화면과 음성을 모아 Mac 안에서 실행되는 작업 엔진(Python)에 전달합니다. 엔진은 모델이 쓴 명령을 한 줄씩 검사한 뒤 앱에 실행을 맡깁니다.
+The macOS app (Swift) collects the screen and your voice and passes them to a task engine (Python) running on your Mac. The engine checks each command line the model writes before it asks the app to run it.
 
-## 기능
+## Features
 
-- **위젯과 자막.** 말이나 글로 요청하고, 결과를 하단 자막으로 봅니다.
-- **앱을 가리지 않는 조작.** 백그라운드 모드에서는 내 마우스 포인터를 움직이지 않고 대상 앱을 조작합니다.
-- **모델 선택.** ChatGPT나 Claude 구독, API 키를 쓰는 서비스, 내 컴퓨터에서 실행하는 모델을 쓸 수 있습니다.
-- **Mac 안에서 처리하는 음성 인식.** 로컬 음성 모델을 쓰면 목소리가 Mac 밖으로 나가지 않습니다.
-- **즉시 명령.** “scroll down”, “next tab”, “open Safari” 같은 간단한 영어 명령은 모델 호출 없이 실행합니다.
-- **MCP 서버.** 다른 에이전트가 같은 안전 검사를 거쳐 화면을 보고 작업을 요청할 수 있습니다.
+- **Widget and captions.** Ask by voice or text and read the result in a caption.
+- **Works without getting in your way.** In Background mode it controls the target app without moving your own pointer.
+- **Your choice of model.** Use a ChatGPT or Claude plan, a service with an API key, or a model running on your computer.
+- **Speech recognition on your Mac.** With a local speech model your voice never leaves the Mac.
+- **Instant commands.** Simple English commands such as "scroll down", "next tab" and "open Safari" run without calling a model.
+- **MCP server.** Other agents can see the screen and ask for actions through the same safety checks.
 
-| 위젯 상태 | 사용 방법 |
+| Widget state | What to do |
 | --- | --- |
-| 입력 대기 | 입력창을 클릭하면 펼쳐집니다. 닫은 위젯은 메뉴 막대에서 다시 표시할 수 있습니다. |
-| 듣는 중 | 청보라색 성운의 십자별이 목소리 크기에 반응합니다. 말끝을 감지하면 요청을 보냅니다. |
-| 작업 중 | 별도 포인터로 작업 위치를 표시합니다. 위젯을 눌러 작업을 중지할 수 있습니다. |
-| 승인 대기 | 확인 창에서 허용하거나 거절합니다. |
-| 답변 | 검은 반투명 캡슐이 하단에서 위로 올라갑니다. 최대 세 줄을 표시하고 닫기 한 번으로 대기 중인 문장까지 지웁니다. |
+| Waiting for input | Click the field to expand it. Bring back a closed widget from the menu bar. |
+| Listening | The star in the blue-violet nebula follows your voice. The request is sent when you stop talking. |
+| Working | A separate pointer shows where it is acting. Click the widget to stop. |
+| Awaiting approval | Allow or refuse in the dialog. |
+| Answer | A dark translucent caption rises from the bottom. It shows up to three lines, and closing it also clears the lines still waiting. |
 
-### 조작 모드
+### Languages
 
-| 모드 | 하는 일 | 내 포인터 |
+- **Interface:** Korean and English. On a Mac set to any other language it appears in English.
+- **Requests:** Speak or type in any language your chosen model understands.
+- **Speech recognition:** Automatic detection, or English, Spanish, French, German, Portuguese, Arabic, Hindi, Chinese, Japanese, Korean or Russian. Parakeet, the default local model, only knows 25 European languages; for others, choose Whisper, or Apple's speech recognition on macOS 26 or later.
+- **Talking while it works:** Interruptions such as "stop" and "no," are understood in Korean and English only.
+
+### Control modes
+
+| Mode | What it does | Your pointer |
 | --- | --- | --- |
-| 미리보기 | 계획과 위치만 보여 주고 아무것도 누르지 않습니다. | 그대로 |
-| 백그라운드 (권장) | 작업 중인 앱에만 입력합니다. 다른 앱을 계속 쓸 수 있습니다. | 그대로 |
-| 직접 조작 | 실제 마우스와 키보드를 씁니다. 설정에서 따로 허용해야 합니다. | 움직임 |
-| 안내 | 위치를 가리키고 설명만 합니다. | 그대로 |
+| Dry-run | Shows the plan and positions, and presses nothing. | Stays put |
+| Background (recommended) | Acts only in the target app. You can keep using other apps. | Stays put |
+| Drive | Uses the real mouse and keyboard. Must be allowed in Settings. | Moves |
+| Guide | Only points at things and explains. | Stays put |
 
-Claude 위젯 요청은 백그라운드 모드에서만 동작합니다.
+Claude widget requests work in Background mode only.
 
-## 모델 선택
+## Choose a model
 
-| 항목 | ChatGPT | Claude Code |
+| | ChatGPT | Claude Code |
 | --- | --- | --- |
-| 연결 | OpenAI 공식 “Sign in with ChatGPT” (기존 Codex 방식도 가능) | 공식 Claude Code의 로그인 세션 |
-| 선택 | **설정 → 모델**이나 위젯의 모델 아이콘에서 ChatGPT 선택 | **설정 → 모델**이나 위젯의 모델 아이콘에서 Claude 선택 |
-| 음성 | 로컬 인식과 연속 대화 지원 | 로컬 인식과 연속 대화 지원 |
-| 확인 | 묻지 않음. 결제·서명·비밀번호는 사용자에게 맡김 | 묻지 않음. 결제·서명·비밀번호는 사용자에게 맡김 |
+| Connection | OpenAI's official "Sign in with ChatGPT" (the older Codex way also works) | The sign-in session of the official Claude Code |
+| Choose it | ChatGPT in **Settings → Models** or the widget's model icon | Claude in **Settings → Models** or the widget's model icon |
+| Voice | Local recognition and continuous conversation | Local recognition and continuous conversation |
+| Confirmation | Never asks. Payments, signatures and passwords are left to you | Never asks. Payments, signatures and passwords are left to you |
 
-API 키를 쓰는 OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek와 Ollama, LM Studio 같은 로컬 서버도 Freefall에서 이어받아 지원합니다. 연결 문자열은 [원본의 모델 문서](README-Freefall.md#use-any-model)를 참고하세요. 요금은 각 서비스 기준을 따릅니다.
+OpenAI, Anthropic, Gemini, OpenRouter and DeepSeek with an API key, and local servers such as Ollama and LM Studio, also work as they do in Freefall. See the [original model guide](README-Freefall.md#use-any-model) for connection strings. Each service sets its own prices.
 
-### Claude 구독으로 쓰기
+### Use your Claude plan
 
-위젯 요청은 **터미널 없이** 처리합니다. 스타폴이 로그인된 공식 Claude Code를 요청마다 뒤에서 새로 실행하고, 답변을 받으면 끝냅니다. 짧은 대답도 알아듣도록 15분 안에 나눈 최근 대화 몇 개를 함께 보냅니다. 다음 요청을 빨리 시작하도록 새 Claude Code를 미리 켜 두고, 10분 동안 쓰지 않으면 종료합니다. 미리 켜 둔 동안에는 모델에 아무것도 보내지 않습니다. 요청하면 **따로 승인받지 않고** 화면을 보고 앱을 조작합니다. 되도록 뒤에서 버튼을 누르고, 그렇게 할 수 없는 곳에서만 그 앱을 잠시 앞으로 가져와 실제 포인터로 클릭한 뒤 포인터와 쓰던 앱을 되돌려 놓습니다. 스타폴에서 중지하면 실행 중인 Claude Code도 바로 종료됩니다.
+Widget requests run **without a terminal**. For each request Starfall starts the official, signed-in Claude Code in the background and ends it once the answer arrives. It sends along a few recent exchanges from the last 15 minutes so that short replies make sense. To start the next request sooner, it keeps a fresh Claude Code ready and closes it after 10 minutes without use; nothing is sent to the model while it waits. When you ask, it looks at the screen and controls apps **without asking for approval**. It presses buttons in the background where it can. Where it cannot, it briefly brings the app to the front, clicks with the real pointer, and then puts back the pointer and the app you were using. Stopping in Starfall also ends the running Claude Code at once.
 
-Claude Code가 없거나 Pro, Max 또는 Ultra로 로그인돼 있지 않으면 위젯에 이유를 알립니다. 설치하고 로그인한 뒤 다시 요청하세요.
+If Claude Code is missing or not signed in with Pro, Max or Ultra, the widget says why. Install it, sign in, and ask again.
 
-스타폴은 Claude 로그인을 제공하거나 로그인 정보를 읽지 않습니다. 각자 자기 Mac에 설치하고 직접 로그인한, 수정하지 않은 공식 Claude Code를 실행할 뿐입니다. Anthropic은 다른 앱이 Claude 로그인을 대신 제공하거나 사용자를 대신해 구독으로 요청을 보내는 것을 허용하지 않습니다. 이 앱처럼 뒤에서 실행하는 방식이 여기에 해당하는지는 문서에 명확히 나와 있지 않으니, 각자 약관을 확인하고 본인 계정으로만 사용하세요. [공식 안내](https://code.claude.com/docs/en/legal-and-compliance)
+Starfall does not offer a Claude sign-in or read your sign-in details. It only runs the unmodified, official Claude Code that you installed and signed in to on your own Mac. Anthropic does not allow other apps to offer Claude sign-in or to send requests on a plan on a user's behalf. The documents do not say clearly whether running it in the background as this app does counts, so please check the terms yourself and use only your own account. [Official notice](https://code.claude.com/docs/en/legal-and-compliance)
 
-구독 사용량과 추가 사용 요금은 각 계정 설정을 따릅니다. 별도 API 키를 쓰는 제공자는 과금 방식이 다릅니다. [Claude 연결 스크립트](app/Resources/Starfall-Claude.command) · [뒤에서 실행](src/freefall/server/claude_code.py) · [MCP 도구](app/Resources/starfall_mcp.py)
+Plan usage and extra usage charges follow your account settings. Providers that use a separate API key are billed differently. [Claude connection script](app/Resources/Starfall-Claude.command) · [Background runs](src/freefall/server/claude_code.py) · [MCP tools](app/Resources/starfall_mcp.py)
 
-### Claude 자체 컴퓨터 조작 (선택)
+### Claude's own computer use (optional)
 
-Claude Code에 내장된 `computer-use`도 같은 구독 로그인으로 쓸 수 있습니다. API 키는 필요 없습니다. macOS 14 이상과 Pro, Max 또는 Ultra 구독이 필요하며, 기본으로 꺼져 있습니다.
+The `computer-use` feature built into Claude Code works with the same plan sign-in, with no API key. It needs macOS 14 or later and a Pro, Max or Ultra plan, and it is off by default.
 
-1. 스타폴 메뉴에서 Claude Code 터미널을 열고, `/mcp`에서 `computer-use`를 선택해 켭니다. 이 기능은 터미널에서만 동작합니다.
-2. 안내에 따라 **터미널 앱**에 앱 제어와 화면 기록 권한을 줍니다. 이 권한은 터미널에서 실행하는 다른 프로그램에도 적용되니, 필요할 때만 켜세요.
-3. 그 터미널에 직접 요청합니다. 앱마다, 그리고 동작마다 터미널에서 승인합니다.
+1. Open the Claude Code terminal from the Starfall menu, then choose `computer-use` in `/mcp` and turn it on. This feature only works in the terminal.
+2. Follow the instructions to give **your terminal app** the Accessibility and Screen Recording permissions. They also apply to every other program you run in that terminal, so turn them on only when needed.
+3. Ask in that terminal. You approve each app and each action there.
 
-위젯 요청은 이 기능을 쓰지 않습니다. 스타폴의 결제·삭제 확인과 중지도 메뉴로 연 터미널의 이 기능에는 적용되지 않으니, 승인 전에 내용을 확인하고 멈출 때는 터미널에서 Esc를 누르세요. [공식 안내](https://code.claude.com/docs/en/computer-use)
+Widget requests do not use this feature. Starfall's payment and delete confirmations and its stop control do not cover it either: read each request before you approve it, and press Esc in the terminal to stop. [Official guide](https://code.claude.com/docs/en/computer-use)
 
-## 화면과 개인정보
+## Your screen and privacy
 
-- 화면, 최종 문장, 작업에 필요한 앱 정보는 선택한 모델 서비스에 전달될 수 있습니다. 화면을 공유하기 전에 민감한 창을 정리하세요.
-- 로컬 음성 인식을 쓰면 음성은 Mac에서 처리합니다.
-- 비밀번호 입력란의 값은 읽거나 보내지 않습니다. 주요 비밀번호 관리 앱의 창은 보내는 화면에서 가립니다. 브라우저 확장 프로그램의 창은 가리지 못합니다.
-- 비공개 모드에서는 선택한 앱 한 개의 화면만 보냅니다.
-- Claude 위젯 요청에서는 전체 화면 대신 작업 중인 앱의 창 하나와 그 창의 버튼·링크 이름을 보냅니다. 창을 찾지 못하면 전체 화면을 보냅니다.
-- 백그라운드 전체 화면 모드에서는 요청이 들어올 때 캡처를 시작합니다. 다른 앱이 가린 버튼을 찾지 못하면 작업을 중단할 수 있습니다.
+- Your screen, the final text of what you say, and the app details a task needs may be sent to the model service you chose. Close sensitive windows before sharing the screen.
+- With local speech recognition, your voice is processed on the Mac.
+- Values in password fields are never read or sent. Windows of major password managers are hidden from the screen that is sent. Browser extension windows cannot be hidden.
+- Private mode sends the screen of one app you choose.
+- Claude widget requests send one window of the app being used and the names of its buttons and links, not the whole screen. If no window is found, the whole screen is sent.
+- In Background mode with the whole screen, capture starts when a request arrives. If another app covers a button it needs, it may stop the task.
 
-## 안전
+## Safety
 
-- **API 키나 로컬 모델을 쓸 때는 되돌리기 어려운 일을 먼저 묻습니다.** 메시지 보내기, 삭제, 결제, 로그인 정보 입력이 해당합니다. 이 확인은 **설정 → 안전**에서 끌 수 있지만, 앱 종료와 창·탭 닫기는 계속 묻습니다.
-- **ChatGPT·Claude 구독으로 한 요청은 묻지 않습니다.** 보내기와 삭제도 확인 창 없이 실행하므로, 요청은 분명하게 적어 주세요. 결제, 서명, 비밀번호 입력은 하지 않고 답변에서 직접 하시도록 안내합니다.
-- **답하지 않으면 실행하지 않습니다.** 일반 확인은 설정한 승인 대기 시간(1~10초, 기본 3초)이 지나면 거절로 처리합니다.
-- **언제든 멈출 수 있습니다.** Esc를 1초 안에 두 번 누르거나 위젯을 누르세요.
-- **입력한 글은 기록하지 않습니다.** 기록에는 글자 수와 종류만 남습니다.
+- **With an API key or a local model, it asks before actions that are hard to undo:** sending messages, deleting, paying and entering sign-in details. You can turn this off in **Settings → Safety**, but quitting apps and closing windows or tabs always asks.
+- **Requests on a ChatGPT or Claude plan are never asked about.** Sending and deleting also run without a dialog, so be clear about what you want. It does not pay, sign or enter passwords, and tells you to do those yourself.
+- **No answer means no action.** An ordinary confirmation counts as refused once the approval time you set has passed (1 to 10 seconds, 3 by default).
+- **You can stop it at any time.** Press Esc twice within a second or click the widget.
+- **What it types is not logged.** Logs keep only the number and kind of characters.
 
-보안 문제는 [SECURITY.md](SECURITY.md)를 참고해 주세요.
+For security problems, see [SECURITY.md](SECURITY.md).
 
-## 검증 범위
+## What has been checked
 
-| 실제 Mac에서 확인한 항목 | 결과 |
+| Checked on a real Mac | Result |
 | --- | --- |
-| Claude Code로 계산기 조작 | 7 + 6을 입력하고 등호까지 눌러 13 확인 |
-| 위젯에서 Claude로 요청 | 기존 결과 13이 새 식 8 + 9와 결과 17로 변경되고 하단 자막에 완료 표시 |
-| 자막과 중지 | 세 줄 제한, 전체 닫기, 정지 후 새 요청 시작 확인 |
+| Calculator through Claude Code | Entered 7 + 6 and equals, and confirmed 13 |
+| A widget request to Claude | The earlier result 13 changed to 8 + 9 and 17, and the caption showed it was done |
+| Captions and stopping | Confirmed the three-line limit, closing everything, and starting a new request after a stop |
 
-**검증이 더 필요한 부분**은 Claude 음성 입력부터 자막까지의 전체 과정, 다른 앱에 가려진 창 조작, 고주사율 모니터에서의 장시간 성능입니다. 터미널 없는 Claude 실행은 Mac에 설치한 앱에서 직접 써 보며 확인했습니다. 앱에 따라 클릭이 되지 않을 수 있으며, 앱별 성공률은 재지 않았습니다. 터미널로 연 Claude Code는 화면 확인과 클릭을 매번 묻습니다.
+**Still to be checked:** the whole path from Claude voice input to captions, controlling windows covered by other apps, and long sessions on high refresh rate displays. Running Claude without a terminal was checked by using the installed app. Clicks may not work in some apps, and success rates per app have not been measured. Claude Code opened in the terminal asks before every screen check and click.
 
-## 개발
+## Development
 
-macOS용 Swift 클라이언트와 Python 작업 엔진을 함께 사용합니다. 저장소 루트에서 실행하세요.
+Starfall uses a Swift client for macOS together with a Python task engine. Run these from the root of the repository.
 
 ```sh
 python3.13 -m venv .venv
@@ -170,19 +190,19 @@ swift build -c release --product FreefallApp
 swift test --filter 'AnswerLayoutTests|WidgetDockTests'
 ```
 
-Swift 빌드 결과는 실행 파일입니다. 서명된 전체 앱을 만들려면 호환되는 기존 앱의 Python 3.13 런타임과 로컬 코드 서명 인증서가 필요합니다. [번들 구성](app/scripts/stage-starfall.sh)과 [서명](app/scripts/sign-starfall.sh)은 현재 개발 환경을 기준으로 작성됐습니다. 인증서와 개인 키는 저장소에 포함되지 않습니다. 업데이트 전 [압축 백업](app/scripts/backup-starfall.sh)을 권장합니다.
+The Swift build produces only an executable. [build_starfall_dmg.sh](scripts/build_starfall_dmg.sh) makes the full app with Python inside, and the DMG. It downloads pinned versions of Python and the packages and checks their hashes, so it needs a network connection and Python 3.11 or later. [stage-starfall.sh](app/scripts/stage-starfall.sh), which reuses the Python of an installed app, needs `uv`. Both [sign](app/scripts/sign-starfall.sh) with a code signing certificate named `Starfall Local Development`. The certificate and its private key are not in the repository, so you have to create your own. Before updating, make a [compressed backup](app/scripts/backup-starfall.sh).
 
-| 코드 | 역할 |
+| Code | Role |
 | --- | --- |
-| [VoiceWidget.swift](app/Sources/FreefallApp/VoiceWidget.swift) | 입력창, 성운 애니메이션, 자막 |
-| [AppState.swift](app/Sources/FreefallApp/AppState.swift) | 음성·텍스트 전달, 중지, 모델 선택 |
-| [ClientSession.swift](app/Sources/FreefallClient/ClientSession.swift) | 화면 캡처와 Mac 동작 |
-| [session.py](src/freefall/server/session.py) | 작업 상태, 요청 수명, 응답 전달 |
+| [VoiceWidget.swift](app/Sources/FreefallApp/VoiceWidget.swift) | Input field, nebula animation, captions |
+| [AppState.swift](app/Sources/FreefallApp/AppState.swift) | Passing on voice and text, stopping, choosing the model |
+| [ClientSession.swift](app/Sources/FreefallClient/ClientSession.swift) | Screen capture and actions on the Mac |
+| [session.py](src/freefall/server/session.py) | Task state, request lifetime, delivering answers |
 
-명령 문법, MCP 연결, 터미널 명령은 Freefall과 같습니다. [명령 문법](README-Freefall.md#command-grammar) · [MCP](README-Freefall.md#use-it-from-other-agents-mcp) · [터미널 명령](README-Freefall.md#command-line)
+The command grammar, MCP connection and terminal commands are the same as in Freefall. [Command grammar](README-Freefall.md#command-grammar) · [MCP](README-Freefall.md#use-it-from-other-agents-mcp) · [Command line](README-Freefall.md#command-line)
 
-## 출처와 라이선스
+## Credits and license
 
-Starfall은 [Freefall 0.3.1](https://github.com/walidboulanouar/freefall/tree/v0.3.1)을 바탕으로 한 독립 프로젝트이며, Freefall의 공식 버전이 아닙니다. 원본의 저작권과 [MIT 라이선스](LICENSE)를 유지합니다. 설정 호환성을 위해 일부 모듈과 빌드 대상에 원래 이름이 남아 있습니다. 원본 설명은 [README-Freefall.md](README-Freefall.md)에, 원본 홈페이지는 [docs](docs/README.md)에 보관합니다.
+Starfall is an independent project based on [Freefall 0.3.1](https://github.com/walidboulanouar/freefall/tree/v0.3.1), not an official version of Freefall. It keeps the original copyright and the [MIT license](LICENSE). Some modules and build targets keep their original names so that settings stay compatible. The original README is in [README-Freefall.md](README-Freefall.md), and the original website is in [docs](docs/README.md).
 
-Starfall은 OpenAI, Anthropic, Google과 관련이 없는 개인 프로젝트이며, 이 회사들의 보증이나 후원을 받지 않습니다. ChatGPT, Claude, Gemini 등의 이름은 각 회사의 상표이고, 어떤 서비스에 연결되는지 알리는 데만 씁니다.
+Starfall is a personal project with no connection to OpenAI, Anthropic or Google, and is not endorsed or sponsored by them. ChatGPT, Claude, Gemini and other names are trademarks of their owners, used only to say which service the app connects to.
