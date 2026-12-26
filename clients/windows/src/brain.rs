@@ -265,9 +265,18 @@ pub const START_HINT: &str = "Start the brain first: run freefall-brain.cmd in a
 mod tests {
     use super::*;
     use std::net::TcpListener;
+    use std::sync::atomic::{AtomicU16, Ordering};
 
+    /// A free port no other test gets: each call takes the next one, below the
+    /// range the system hands out for port 0 (Linux from 32768, others 49152).
     fn free_addr() -> SocketAddr {
-        TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap()
+        static NEXT: AtomicU16 = AtomicU16::new(21000);
+        loop {
+            let addr = SocketAddr::from(([127, 0, 0, 1], NEXT.fetch_add(1, Ordering::Relaxed)));
+            if TcpListener::bind(addr).is_ok() {
+                return addr;
+            }
+        }
     }
 
     #[test]
