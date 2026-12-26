@@ -25,7 +25,7 @@
 
 需要 **Apple 芯片（M1 或更新）和 macOS 14 或更高版本**，不能在 Intel Mac 上运行。
 
-1. 从 [Releases](https://github.com/WRL-SPR/Starfall/releases) 下载 `Starfall-…-arm64.dmg`。
+1. 从 [Releases](https://github.com/jinquell/Starfall/releases) 下载 `Starfall-…-arm64.dmg`。
 2. 打开 DMG，把 **Starfall** 拖到 **Applications** 文件夹。
 3. 打开 Starfall。第一次打开时，macOS 会因为无法验证开发者而阻止它。关闭警告，前往**系统设置 → 隐私与安全性**，在靠近底部的位置点按**仍要打开**，然后再次确认。
 

@@ -43,7 +43,7 @@ The Windows and Linux code comes from the original. Starfall is only checked on 
 
 You need **Apple silicon (M1 or later) and macOS 14 or later**. It does not run on Intel Macs.
 
-1. Download `Starfall-…-arm64.dmg` from [Releases](https://github.com/WRL-SPR/Starfall/releases).
+1. Download `Starfall-…-arm64.dmg` from [Releases](https://github.com/jinquell/Starfall/releases).
 2. Open the DMG and drag **Starfall** to the **Applications** folder.
 3. Open Starfall. The first time, macOS blocks it as an app from an unidentified developer. Close the warning, go to **System Settings → Privacy & Security**, click **Open Anyway** near the bottom, and confirm.
 
