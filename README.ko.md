@@ -42,7 +42,7 @@ Windows와 Linux용 코드는 원본에서 가져온 상태이며, Starfall은 M
 
 **Apple 칩(M1 이상)과 macOS 14 이상**이 필요합니다. Intel Mac에서는 실행되지 않습니다.
 
-1. [Releases](https://github.com/WRL-SPR/Starfall/releases)에서 `Starfall-…-arm64.dmg`를 내려받습니다.
+1. [Releases](https://github.com/jinquell/Starfall/releases)에서 `Starfall-…-arm64.dmg`를 내려받습니다.
 2. DMG를 열고 **Starfall**을 **Applications** 폴더로 끌어다 놓습니다.
 3. Starfall을 엽니다. 처음에는 macOS가 확인되지 않은 개발자의 앱이라며 막습니다. 경고를 닫고 **시스템 설정 → 개인정보 보호 및 보안** 아래쪽에서 **그래도 열기**를 누른 뒤 다시 확인합니다.
 

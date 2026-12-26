@@ -25,7 +25,7 @@
 
 **Appleシリコン（M1以降）とmacOS 14以降**が必要です。Intel Macでは動きません。
 
-1. [Releases](https://github.com/WRL-SPR/Starfall/releases)から`Starfall-…-arm64.dmg`をダウンロードします。
+1. [Releases](https://github.com/jinquell/Starfall/releases)から`Starfall-…-arm64.dmg`をダウンロードします。
 2. DMGを開き、**Starfall**を**Applications**フォルダにドラッグします。
 3. Starfallを開きます。初回は、開発元を確認できないアプリとしてmacOSにブロックされます。警告を閉じ、**システム設定 → プライバシーとセキュリティ**の下のほうにある**このまま開く**を押して、もう一度確認します。
 
