@@ -14,7 +14,7 @@
 
 <img align="right" src="assets/starfall-icon.png" width="108" alt="Starfall 앱 아이콘">
 
-**Starfall**은 음성이나 글로 Mac 앱을 조작하는 개인용 베타입니다. 오픈소스 화면·음성 에이전트 [Freefall](https://github.com/walidboulanouar/freefall) 0.3.1을 바탕으로 만들었습니다. 위젯에 “계산기에서 8 더하기 9를 계산해 줘”라고 요청하면 작업 포인터가 계산기 버튼을 누르고, 결과는 하단 자막에 표시됩니다.
+**Starfall**은 음성이나 글로 Mac 앱을 조작하는 무료 오픈소스 베타입니다. 오픈소스 화면·음성 에이전트 [Freefall](https://github.com/walidboulanouar/freefall) 0.3.1을 바탕으로 만들었습니다. 위젯에 “계산기에서 8 더하기 9를 계산해 줘”라고 요청하면 작업 포인터가 계산기 버튼을 누르고, 결과는 하단 자막에 표시됩니다.
 
 ### 목표
 
@@ -36,9 +36,17 @@ Windows와 Linux용 코드는 원본에서 가져온 상태이며, Starfall은 M
 
 ## 설치
 
-현재 저장소는 **개발용 소스**이며 내려받을 수 있는 설치 파일은 없습니다. 원본의 설치 명령과 DMG는 Starfall이 아니라 Freefall을 설치합니다. 처음 빌드하는 경우 [개발](#개발)에서 필요한 런타임과 서명 조건을 먼저 확인하세요.
+**Apple 칩(M1 이상)과 macOS 14 이상**이 필요합니다. Intel Mac에서는 실행되지 않습니다.
 
-앱을 설치했다면 아래 순서로 시작합니다.
+1. [Releases](https://github.com/WRL-SPR/Starfall/releases)에서 `Starfall-…-arm64.dmg`를 내려받습니다.
+2. DMG를 열고 **Starfall**을 **Applications** 폴더로 끌어다 놓습니다.
+3. Starfall을 엽니다. 처음에는 macOS가 확인되지 않은 개발자의 앱이라며 막습니다. 경고를 닫고 **시스템 설정 → 개인정보 보호 및 보안** 아래쪽에서 **그래도 열기**를 누른 뒤 다시 확인합니다.
+
+경고가 뜨는 이유는 이 앱이 Apple의 유료 개발자 인증서로 서명되거나 Apple의 검사(공증)를 받지 않았기 때문입니다. 반드시 위 Releases에서 받은 파일만 여세요. 받은 파일이 원본과 같은지는 터미널에서 `shasum -a 256 파일이름`을 실행해 릴리즈에 적힌 값과 비교하면 됩니다.
+
+앱에는 자동 업데이트가 없습니다. 새 버전은 같은 방법으로 받아 기존 앱을 바꾸면 됩니다. 원본의 설치 명령과 DMG는 Starfall이 아니라 Freefall을 설치합니다.
+
+### 처음 설정
 
 1. 메뉴 막대의 별을 우클릭해 **설정 → 일반**에서 화면 언어와 위젯 위치를 선택합니다.
 2. **설정 → 음성**에서 로컬 음성 모델을 준비합니다. 한국어 인식 언어는 화면 언어와 별도로 고를 수 있습니다.
@@ -170,7 +178,7 @@ swift build -c release --product FreefallApp
 swift test --filter 'AnswerLayoutTests|WidgetDockTests'
 ```
 
-Swift 빌드 결과는 실행 파일입니다. 서명된 전체 앱을 만들려면 호환되는 기존 앱의 Python 3.13 런타임과 로컬 코드 서명 인증서가 필요합니다. [번들 구성](app/scripts/stage-starfall.sh)과 [서명](app/scripts/sign-starfall.sh)은 현재 개발 환경을 기준으로 작성됐습니다. 인증서와 개인 키는 저장소에 포함되지 않습니다. 업데이트 전 [압축 백업](app/scripts/backup-starfall.sh)을 권장합니다.
+Swift 빌드 결과는 실행 파일입니다. Python까지 넣은 전체 앱과 DMG는 [build_starfall_dmg.sh](scripts/build_starfall_dmg.sh)로 만듭니다. 고정된 버전의 Python과 부품을 내려받아 해시값을 확인하므로 인터넷 연결과 Python 3.11 이상이 필요합니다. 이미 설치한 앱의 Python을 다시 쓰는 [번들 구성](app/scripts/stage-starfall.sh)에는 `uv`가 필요합니다. 둘 다 `Starfall Local Development`라는 이름의 코드 서명 인증서로 [서명](app/scripts/sign-starfall.sh)합니다. 인증서와 개인 키는 저장소에 포함되지 않으니 직접 만들어야 합니다. 업데이트 전 [압축 백업](app/scripts/backup-starfall.sh)을 권장합니다.
 
 | 코드 | 역할 |
 | --- | --- |
